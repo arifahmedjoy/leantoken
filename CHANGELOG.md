@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pruning hook also accepts `rm`, `Remove-Item` and `git add` (without flags that print) as silent setup steps, and a final `| head`, `| tail` or `| Select-Object -First/-Last`. A test run cut this way is left untouched, so a cut-off failure is never reported as passed. On the recorded sessions of four projects this pruned no additional output: 98% of chained-command output came from chains with `cat`, `sed`, `grep` or `head`.
 
 ### Fixed
+- Windows: `lean init` no longer crashes with `EPERM` when a settings file is briefly open elsewhere; the write is retried.
 - `lean prune` keeps arguments containing spaces, quotes or shell characters as single arguments.
 - `lean symbols`: a one-line arrow function no longer gets a line range that runs to the next symbol.
 - Shell hooks (`hooks.ps1`, `hooks.sh`): no wrappers inside Claude Code (`CLAUDECODE` set), where the `PostToolUse` hook already prunes, and the banner is printed only to a terminal.

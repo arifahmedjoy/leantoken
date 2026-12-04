@@ -13,7 +13,19 @@ const fwd = p => p.split(path.sep).join('/');
 function writeJsonAtomic(file, data) {
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, file);
+  // Windows refuses the rename while an editor, watcher or scanner has the file open: retry briefly
+  for (let attempt = 1; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (err) {
+      if (attempt >= 10 || !['EPERM', 'EACCES', 'EBUSY'].includes(err.code)) {
+        try { fs.unlinkSync(tmp); } catch { /* leave the original error */ }
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, attempt * 20);
+    }
+  }
 }
 const LEAN_JS = fwd(path.resolve(__dirname, '..', '..', 'bin', 'lean.js'));
 const HOOK_MARK = 'hook claude';

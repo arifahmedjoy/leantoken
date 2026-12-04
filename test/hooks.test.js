@@ -206,7 +206,14 @@ function testInstallAllEventsAndCap() {
   assert.strictEqual(shaper.installClaudeHook(file), 'unchanged', 'idempotent');
   assert(shaper.claudeHookCurrent(file), 'current after install');
 
-  assert.strictEqual(shaper.setContextCap(file, '200k'), '200000 tokens');
+  const rename = fs.renameSync;
+  let busy = 2;
+  fs.renameSync = (a, b) => { if (busy-- > 0) throw Object.assign(new Error('busy'), { code: 'EPERM' }); rename(a, b); };
+  try {
+    assert.strictEqual(shaper.setContextCap(file, '200k'), '200000 tokens', 'a briefly locked settings file is retried');
+  } finally {
+    fs.renameSync = rename;
+  }
   assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '200000');
   assert(shaper.setContextCap(file, '5000').startsWith('error'), 'below 100k refused');
   assert.strictEqual(shaper.setContextCap(file, 'off'), 'removed');
