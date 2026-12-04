@@ -99,12 +99,37 @@ function testFailOpenSafety() {
   console.log(`  ✓ fail-open safety verified`);
 }
 
+/** Pruning must never hide a failure or invent a result. */
+function testNothingLostOrInvented() {
+  const pruner = new CommandPruner({ logDir: path.join(LOG_DIR, 'logs') });
+  const pytest = pruner.prune('pytest', 'test_a.py F\nE assert 1 == 2\n=== 1 failed, 3 passed in 0.5s ===\n').pruned;
+  assert(pytest.includes('1 failed, 3 passed'), pytest);
+  assert(!pruner.prune('npm test', 'Segmentation fault\n').pruned.includes('PASSED'));
+  assert(!pruner.prune('npm test', '12 passed\n', { failed: true }).pruned.includes('ALL TESTS PASSED'));
+  assert(!pruner.prune('npm test', 'starting suite\nstopped\n').pruned.includes('PASSED'));
+  assert(pruner.prune('git status', 'On branch main\nnothing to commit, working tree clean\n').pruned.includes('working tree clean'));
+  assert(pruner.prune('ls dist', 'dist/app.js\n').pruned.includes('dist/app.js'));
+  const log = Array.from({ length: 20 }, (_, i) => `commit ${String(i).padStart(7, 'a')}\nAuthor: x\n\n    change ${i}\n`).join('\n');
+  const kept = pruner.prune('git log', log).pruned;
+  assert(kept.includes('change 14') && !kept.includes('change 15') && kept.includes('5 more commits'), kept);
+  assert.strictEqual(fs.readFileSync(path.join(LOG_DIR, 'logs', '.gitignore'), 'utf8'), '*\n');
+  console.log('  ✓ failures, clean states and requested entries are kept; logs are git-ignored');
+}
+
 function testPruneKeepsArguments() {
   const { spawnSync } = require('child_process');
   const lean = path.join(__dirname, '..', 'bin', 'lean.js');
   const arg = 'two words & (more) it\'s';
   const r = spawnSync(process.execPath, [lean, 'prune', 'node', '-e', 'process.stdout.write(process.argv[1])', arg], { encoding: 'utf8', cwd: LOG_DIR });
   assert.strictEqual(r.stdout, arg, r.stderr);
+  const percent = 'a %PATH% & b';
+  const p = spawnSync(process.execPath, [lean, 'prune', 'node', '-e', 'process.stdout.write(process.argv[1])', percent], { encoding: 'utf8', cwd: LOG_DIR });
+  assert.strictEqual(p.stdout, percent, p.stderr);
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(LOG_DIR, 'echoarg.cmd'), '@node -e "process.stdout.write(process.argv[1])" %*\r\n');
+    const c = spawnSync(process.execPath, [lean, 'prune', '.\\echoarg.cmd', percent], { encoding: 'utf8', cwd: LOG_DIR });
+    assert.strictEqual(c.stdout, percent, c.stderr);
+  }
   console.log('  ✓ lean prune passes quoted arguments through unchanged');
 }
 
@@ -116,5 +141,6 @@ module.exports = {
     testPassingTestPruning();
     testFailOpenSafety();
     testPruneKeepsArguments();
+    testNothingLostOrInvented();
   }
 };

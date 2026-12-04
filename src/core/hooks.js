@@ -198,6 +198,9 @@ function claudePreToolUse(payload, options = {}) {
     if (NOT_TEXT.test(file) || /[\/\\]\.lean[\/\\]/.test(file)) return null;
     const cwd = options.cwd || payload.cwd || process.cwd();
     const abs = path.resolve(cwd, file);
+    // The reason quotes the outline, so stay inside the project (symlinks resolved)
+    const inside = path.relative(fs.realpathSync(cwd), fs.realpathSync(abs));
+    if (inside === '..' || inside.startsWith('..' + path.sep) || path.isAbsolute(inside)) return null;
     const st = fs.statSync(abs);
     if (!st.isFile() || st.size < GUARD_MIN_BYTES || st.size > GUARD_MAX_BYTES) return null;
 

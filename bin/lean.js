@@ -125,21 +125,40 @@ switch (command) {
     const start = process.hrtime.bigint();
     // The shell gets one string: quote arguments it would split or interpret.
     // A single argument is a whole command line and is passed as it is.
-    const quote = a => (/^[\w@%+=:,./\\-]+$/.test(a) ? a
-      : process.platform === 'win32' ? `"${a.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, '$1$1')}"`
-        : `'${a.replace(/'/g, `'\\''`)}'`);
-    const proc = spawnSync(targetCmd.length === 1 ? targetCmd[0] : targetCmd.map(quote).join(' '), {
-      encoding: 'utf-8',
-      shell: true,
-      maxBuffer: 50 * 1024 * 1024
-    });
+    // On Windows a real .exe takes the arguments directly, with no cmd.exe to expand them.
+    // cmd.exe is still needed for .cmd/.bat shims and builtins.
+    const win = process.platform === 'win32';
+    const findExe = name => {
+      const exts = path.extname(name) ? [''] : (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';');
+      const dirs = /[\\/]/.test(name) ? [''] : ['.', ...(process.env.PATH || '').split(';').filter(Boolean)];
+      for (const dir of dirs) {
+        for (const ext of exts) {
+          const file = path.resolve(dir, name + ext);
+          try { if (fs.statSync(file).isFile()) return /\.(exe|com)$/i.test(file) ? file : null; } catch { /* next */ }
+        }
+      }
+      return null;
+    };
+    const exe = win && targetCmd.length > 1 ? findExe(targetCmd[0]) : null;
+    if (win && !exe && targetCmd.length > 1 && targetCmd.some(a => /[\r\n]/.test(a))) {
+      console.error('Error: cmd.exe cannot pass an argument containing a line break');
+      process.exit(1);
+    }
+    // %%cd:~,% is a literal % to cmd.exe: no variable is expanded from an argument
+    const quote = a => (win
+      ? (/^[\w@+=:,./\\-]+$/.test(a) ? a : `"${a.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, '$1$1').replace(/%/g, '%%cd:~,%')}"`)
+      : (/^[\w@%+=:,./\\-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`));
+    const options = { encoding: 'utf-8', maxBuffer: 50 * 1024 * 1024 };
+    const proc = exe
+      ? spawnSync(exe, targetCmd.slice(1), options)
+      : spawnSync(targetCmd.length === 1 ? targetCmd[0] : targetCmd.map(quote).join(' '), { ...options, shell: true });
     const execDurationMs = Number(process.hrtime.bigint() - start) / 1e6;
 
     const rawOutput = (proc.stdout || '') + (proc.stderr || '');
     const cmdStr = targetCmd.join(' ');
     
     // Prune output
-    const pruneRes = pruner.prune(cmdStr, rawOutput);
+    const pruneRes = pruner.prune(cmdStr, rawOutput, { failed: proc.status !== 0 });
 
     // Save telemetry
     if (pruneRes.savedTokens > 0) Telemetry.recordPrune({

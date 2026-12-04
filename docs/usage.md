@@ -68,7 +68,9 @@ lean uninstall
     Code compacts once the context reaches that many tokens (at least 100000,
     e.g. `200000` or `200k`). Every API call re-reads the whole context, so a
     smaller window means fewer cache-read tokens per call, and more compactions.
-    `lean audit` shows the upper bound for your sessions.
+    `lean audit` shows the upper bound for your sessions. Do not set a cap close
+    to the context your sessions start with (also in `lean audit`): Claude Code
+    would compact again and again.
     `--context-cap=off` removes the setting.
 
   See `docs/11-integration-plan.md` for which file each tool and editor reads.
@@ -137,7 +139,8 @@ lean uninstall
   `L40-128 ## 4. Architecture (~2.8k tok)`. Headings inside code fences are
   ignored, and documents with more than 60 headings show levels 1-3. JSON and
   YAML list top-level keys, SQL lists statements grouped by table, and `.log`
-  and `.txt` files show their first and last lines. Read one
+  and `.txt` files show their first and last lines (the read guard gets only their
+  line ranges). Read one
   section with `sed -n 40,128p file` or the Read tool's offset/limit.
   Other individual files use a generic line-based summary. A directory scan
   includes supported files in that directory, not nested directories. These
@@ -161,7 +164,8 @@ lean uninstall
     pruned;
   - file reads, identical re-reads, and whole-file reads over 8k characters;
   - the most-read files;
-  - context: average and largest context per API call, the share of
+  - context: the median context at a session's first call (before any work),
+    average and largest context per API call, the share of
     cache-read tokens from calls above 150k/200k/400k context, an upper bound
     for what a context cap would remove, and tool output weighted by how many
     later calls re-read it.

@@ -20,7 +20,7 @@ Second measurement (all 323 Claude Code sessions on one machine, 19,639 API call
 
 | Release | Shipped |
 | :--- | :--- |
-| Unreleased | Lossless compaction of large MCP JSON results; `lean prune` argument quoting; read guard from 10 KB, large reads from the top, JSON/YAML/SQL/log/text outlines; more silent setup steps and line filters accepted by the hook; shell hooks inactive inside Claude Code. `lean doctor --fix` and `--json`, sectioned doctor with a test run of the installed hook and checks for every hook event, colour in human-facing output (TTY only; `NO_COLOR` respected) |
+| Unreleased | Pruner no longer hides failures or invents passes; three security fixes; non-blocking SessionStart hook; starting-context report in `lean audit`; Lossless compaction of large MCP JSON results; `lean prune` argument quoting; read guard from 10 KB, large reads from the top, JSON/YAML/SQL/log/text outlines; more silent setup steps and line filters accepted by the hook; shell hooks inactive inside Claude Code. `lean doctor --fix` and `--json`, sectioned doctor with a test run of the installed hook and checks for every hook event, colour in human-facing output (TTY only; `NO_COLOR` respected) |
 | 0.1.0 | Command pruner (`lean prune`), directive (minimal diffs, dense replies, grounding), symbol extraction, shell hooks |
 | 0.2.0 | Auto-detected multi-tool `init`, Claude Code `PostToolUse` auto-prune hook, adaptive back-off, build/install pruning, `doctor`, `remove`, `uninstall`, changelog-gated releases |
 | 0.2.1 | `.gitignore` cleanup on `remove` |

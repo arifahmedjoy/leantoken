@@ -38,6 +38,9 @@ class CommandPruner {
       const { safeDir } = require('./telemetry');
       if (!safeDir(this.logDir, path.dirname(path.dirname(this.logDir)))) return null; // .lean or logs is a link
       fs.mkdirSync(this.logDir, { recursive: true });
+      // Raw output can hold secrets, and the project may not ignore .lean/: the logs ignore themselves
+      const ignore = path.join(this.logDir, '.gitignore');
+      if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n', 'utf8');
       const slug = CommandPruner.logSlug(command);
       const file = path.join(this.logDir, `${Date.now()}-${slug}.log`);
       fs.writeFileSync(file, rawOutput, 'utf8');
@@ -49,7 +52,8 @@ class CommandPruner {
     }
   }
 
-  prune(command, rawOutput) {
+  /** `failed`: the command exited with an error, so it is never summarized as passed. */
+  prune(command, rawOutput, { failed = false } = {}) {
     const start = process.hrtime.bigint();
     rawOutput = rawOutput || '';
     const rawTokens = this.estimateTokens(rawOutput);
@@ -69,9 +73,9 @@ class CommandPruner {
       } else if (route === 'git-log') {
         pruned = this.pruneGitLog(text);
       } else if (route === 'test') {
-        pruned = this.pruneTestOutput(text);
+        pruned = this.pruneTestOutput(text, failed);
       } else if (route === 'listing') {
-        pruned = this.pruneDirectoryListing(text);
+        pruned = this.pruneDirectoryListing(text, command);
       } else if (route === 'build') {
         pruned = this.pruneBuildOutput(text);
       } else if (route === 'json') {
@@ -170,7 +174,7 @@ class CommandPruner {
 
     for (let line of lines) {
       // Strip advice lines
-      if (line.includes('(use "git') || line.includes('(use \'git') || line.includes('nothing to commit, working tree clean')) {
+      if (line.includes('(use "git') || line.includes('(use \'git')) {
         continue;
       }
       if (line.includes('Untracked files:')) {
@@ -235,33 +239,33 @@ class CommandPruner {
   }
 
   pruneGitLog(output) {
-    // Strip empty lines, AuthorDate if redundant, keep commit + author + message
-    return output
-      .split('\n')
-      .filter(l => l.trim().length > 0)
-      .slice(0, 15) // Keep top 15 commits max
-      .join('\n');
+    // Drop blank lines and keep the newest 15 commits, whole (full and --oneline formats)
+    const lines = output.split('\n').filter(l => l.trim().length > 0);
+    const full = lines.some(l => /^commit [0-9a-f]{7,}/.test(l));
+    const start = full ? /^commit [0-9a-f]{7,}/ : /^[*|\/\\ ]*[0-9a-f]{7,40} /;
+    const starts = lines.reduce((all, l, i) => (start.test(l) ? all.concat(i) : all), []);
+    if (starts.length <= 15) return lines.join('\n');
+    return `${lines.slice(0, starts[15]).join('\n')}\n  ... ${starts.length - 15} more commits (see raw log)`;
   }
 
-  pruneTestOutput(output) {
+  pruneTestOutput(output, failed = false) {
     const lines = output.split('\n');
     const result = [];
     // Broad on purpose: a false "failing" only costs savings, a false "passing" hides failures
-    let isFailing = /fail|error|panic|exception|traceback|✗|✖|✘/i.test(output);
+    const isFailing = failed || /fail|error|panic|exception|traceback|not ok|segmentation|✕|✗|✖|✘/i.test(output);
 
     if (!isFailing) {
       // Test passed completely: return ultra-compact summary
       const summaryLines = lines.filter(l => 
         l.includes('passed') || l.includes('Passing') || l.includes('Total') || l.includes('Tests:') || l.includes('Time:')
       );
-      return summaryLines.length > 0 
-        ? `✓ ALL TESTS PASSED\n${summaryLines.join('\n')}` 
-        : `✓ ALL TESTS PASSED (${lines.length} lines collapsed)`;
+      // Without a recognizable summary there is no evidence of a pass: leave the output as it is
+      return summaryLines.length > 0 ? `✓ ALL TESTS PASSED\n${summaryLines.join('\n')}` : output;
     }
 
     // When failing, strip passing tests and isolate failure stack
     for (let line of lines) {
-      if (line.includes('PASS ') || line.includes('✓') || line.includes('passed in')) {
+      if (/^\s*(PASS\s|✓|√)/.test(line)) {
         continue; // Omit passed individual tests
       }
       result.push(line);
@@ -270,14 +274,16 @@ class CommandPruner {
     return result.join('\n');
   }
 
-  pruneDirectoryListing(output) {
+  pruneDirectoryListing(output, command = '') {
+    const noise = /(^|[\s\/\\])(node_modules|\.git|dist|build|target|vendor|\.venv|__pycache__)([\s\/\\:]|$)/i;
+    if (noise.test(command)) return output; // the listing of such a folder was asked for
     const lines = output.split('\n');
     const result = [];
     let noiseFolded = 0;
 
     for (let line of lines) {
       // Match whole path segments only (".github", "build-guide.md" are kept)
-      if (/(^|[\s\/\\])(node_modules|\.git|dist|build|target|vendor|\.venv|__pycache__)([\s\/\\:]|$)/i.test(line)) {
+      if (noise.test(line)) {
         noiseFolded++;
         continue;
       }

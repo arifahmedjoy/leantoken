@@ -171,7 +171,10 @@ class SymbolIndexer {
       const lines = content.split('\n');
       const lineCount = lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
       const header = `FILE: ${path.basename(fullPath)} (${ext}, ${lineCount} lines)`;
-      let symbols = this.symbolsFor(content, ext);
+      // Preview lines are verbatim file content: the guard gets their line ranges only
+      let symbols = this.symbolsFor(content, ext)
+        .filter(s => !s.startsWith('  | '))
+        .map(s => s.replace(/( lines(?: \(of \d+\))?):$/, '$1'));
       if (!symbols.length) symbols = ['  (No top-level exports or functions detected)'];
 
       // Linear in the number of symbols (a running character count, never re-joined strings):

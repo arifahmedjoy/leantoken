@@ -51,13 +51,15 @@ function audit(cwd = process.cwd(), options = {}) {
       calls: 0, avg: 0, max: 0, cacheRead: 0,
       shareAbove: Object.fromEntries(CTX_THRESHOLDS.map(t => [t, 0])),
       capSavings: Object.fromEntries(CTX_CAPS.map(t => [t, 0])),
-      topSessions: []
+      topSessions: [],
+      start: 0 // median context of each session's first API call: instructions and tool listings
     },
     // Tool output weighted by re-reads: tokens × later API calls in the same compaction epoch
     toolCost: { byTool: {}, top: [] }
   };
   const ctxSum = { total: 0, above: Object.fromEntries(CTX_THRESHOLDS.map(t => [t, 0])), capped: Object.fromEntries(CTX_CAPS.map(t => [t, 0])) };
   const sessionsCtx = [];
+  const starts = [];
   const skip = (reason, t) => { const s = r.skipped[reason] || (r.skipped[reason] = { count: 0, tokens: 0 }); s.count++; s.tokens += t; };
 
   for (const file of files) {
@@ -71,6 +73,7 @@ function audit(cwd = process.cwd(), options = {}) {
     r.toolCalls += s.calls.length;
     let sRead = 0;
     let sMax = 0;
+    if (s.contexts.length) starts.push(s.contexts[0]);
     s.contexts.forEach((ctx, i) => {
       const cr = s.cacheReads[i];
       r.context.calls++;
@@ -152,6 +155,7 @@ function audit(cwd = process.cwd(), options = {}) {
 
   for (const e of Object.values(r.reads.files)) delete e._s;
   const cr = r.context.cacheRead;
+  r.context.start = starts.sort((a, b) => a - b)[Math.floor(starts.length / 2)] || 0;
   r.context.avg = r.context.calls ? Math.round(ctxSum.total / r.context.calls) : 0;
   for (const t of CTX_THRESHOLDS) r.context.shareAbove[t] = cr ? ctxSum.above[t] / cr : 0;
   for (const cap of CTX_CAPS) r.context.capSavings[cap] = cr ? ctxSum.capped[cap] / cr : 0;
@@ -181,6 +185,7 @@ function format(r, cwd = process.cwd()) {
   if (cx.calls) {
     L('  Context (the largest cost: every call re-reads it)');
     L(`    API calls: ${fmt(cx.calls)}, context avg ${k(cx.avg)}, max ${k(cx.max)} tokens; cache read ${fmt(cx.cacheRead)} tokens`);
+    L(`    context at a session's first call (median): ${k(cx.start)} tokens, before any work`);
     L(`    share of cache reads from calls with context over ${CTX_THRESHOLDS.map(t => `${k(t)}: ${p(cx.shareAbove[t])}`).join(' | ')}`);
     L(`    upper bound if context were capped (cache read above the cap): ${CTX_CAPS.map(c => `${k(c)}: ${p(cx.capSavings[c])}`).join(' | ')}`);
     if (cx.topSessions.length) {
@@ -223,7 +228,12 @@ function format(r, cwd = process.cwd()) {
   L('  Next steps');
   const tips = [];
   if (cx.calls && cx.shareAbove[200000] > 0.3) {
-    tips.push(`${p(cx.shareAbove[200000])} of cache reads came from calls with context over 200k. Use \`/clear\` between unrelated tasks, or opt in to \`lean init --global --context-cap=200000\` (sets CLAUDE_CODE_AUTO_COMPACT_WINDOW): measured upper bound ${p(cx.capSavings[200000])} fewer cache-read tokens.`);
+    // A cap close to the starting context makes Claude Code compact over and over ("autocompact is thrashing")
+    const cap = cx.start <= 100000 ? `, or opt in to \`lean init --global --context-cap=200000\` (sets CLAUDE_CODE_AUTO_COMPACT_WINDOW): measured upper bound ${p(cx.capSavings[200000])} fewer cache-read tokens` : '';
+    tips.push(`${p(cx.shareAbove[200000])} of cache reads came from calls with context over 200k. Use \`/clear\` between unrelated tasks${cap}.`);
+  }
+  if (cx.start > 50000) {
+    tips.push(`Sessions start at ${k(cx.start)} tokens: check \`/context\` and disable plugins, MCP servers and connectors you do not use. This also shortens chat start-up.`);
   }
   if (r.reads.wholeLarge) {
     tips.push(directiveCurrent(cwd)

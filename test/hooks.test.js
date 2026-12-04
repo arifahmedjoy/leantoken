@@ -52,7 +52,7 @@ function testBoundedLogs() {
     fs.writeFileSync(path.join(dir, 'logs', `${1000 + i}-old.log`).replace(/logs[\\\/]1/, m => (fs.mkdirSync(path.join(dir, 'logs'), { recursive: true }), m)), 'x');
   }
   p.prune('npm test', passing);
-  assert.strictEqual(fs.readdirSync(path.join(dir, 'logs')).length, MAX_LOGS, `log count capped at ${MAX_LOGS}`);
+  assert.strictEqual(fs.readdirSync(path.join(dir, 'logs')).filter(f => f.endsWith('.log')).length, MAX_LOGS, `log count capped at ${MAX_LOGS}`);
   console.log(`  ✓ raw logs created lazily and capped at ${MAX_LOGS}`);
 }
 
@@ -115,6 +115,9 @@ function testReadGuard() {
 
   assert.strictEqual(read({ file_path: path.join(cwd, 'big.js'), offset: 10, limit: 20 }, t0), null, 'ranged reads untouched');
   assert.strictEqual(read({ file_path: path.join(cwd, 'small.js') }, t0), null, 'small files untouched');
+  const outside = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lean-outside-')), 'big.js');
+  fs.writeFileSync(outside, big);
+  assert.strictEqual(read({ file_path: outside }, t0), null, 'files outside the project are never quoted');
   fs.writeFileSync(path.join(cwd, 'ranged.js'), big);
   assert.strictEqual(read({ file_path: 'ranged.js', offset: 400, limit: 500 }, t0), null, 'ranges further down untouched');
   assert(read({ file_path: 'ranged.js', offset: 1, limit: 2000 }, t0), 'a read from the top with a large limit is guarded');
@@ -132,6 +135,7 @@ function testReadGuard() {
     fs.writeFileSync(path.join(cwd, name), body);
     const r = read({ file_path: name }, t0);
     assert(r && /L\d+-\d+/.test(r.hookSpecificOutput.permissionDecisionReason), `${name} answered with an outline`);
+    if (name === 'app.log') assert(!r.hookSpecificOutput.permissionDecisionReason.includes('info request'), 'no file lines are quoted');
   }
   fs.writeFileSync(path.join(cwd, 'min.json'), JSON.stringify({ a: rows(5000) }));
   assert.strictEqual(read({ file_path: 'min.json' }, t0), null, 'one-line JSON has no ranges to point to');
@@ -242,6 +246,8 @@ function testMcpCompaction() {
   for (const left of ['plain text '.repeat(500), '{"a":1}', text.replace('"id": 3,', '"id": 12345678901234567,'), text.replace('"c3"', '"∅"'), { content: text }, null]) {
     assert.strictEqual(call(left), null, 'left as it is');
   }
+  const sparse = JSON.stringify({ items: Array.from({ length: 2000 }, (_, i) => ({ [`key_${i}`]: 'v' })) });
+  assert.strictEqual(require('../src/core/compact').compactJson(sparse), null, 'items with unrelated keys are not turned into a huge table');
   console.log('  ✓ MCP JSON compacted without losing data, shape kept');
 }
 

@@ -8,14 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `lean audit` reports the context at each session's first API call (median): instructions and tool, plugin and MCP listings, before any work. Above 50k it suggests disabling what is unused.
 - MCP results (Claude Code `PostToolUse` hook on `mcp__.*`): JSON of 1,500+ characters is rewritten without dropping data, showing arrays of objects as `{columns, rows}`, when that saves at least 15%. Replayed on the recorded sessions of four projects (193 large JSON results, ~372k tokens): about 74k tokens smaller, 84 results by 15% or more. Each MCP call now pays a hook start (Node.js start-up). `lean audit` has an "MCP tool output" section, and `lean stats` counts the route as `mcp-json`. Run `lean init --global` (or `lean init`) to install the new hook.
 
 ### Changed
+- The `SessionStart` hook runs with `async: true`, so a new chat does not wait for it to start Node.js. Run `lean init --global` (or `lean init`) to update installed hooks.
+- `lean audit` suggests `--context-cap=200000` only when sessions start at 100k tokens or less; a cap close to the starting context makes Claude Code compact repeatedly.
 - Read guard: files from 10 KB (was 20 KB) are guarded, and so is a read from the top (`offset` 0 or 1) with a `limit` of 300 lines or more. Replayed on the recorded sessions of four projects: 56 whole-file reads returned 10k–20k characters (~207k tokens) and 6 large reads from the top ~47k tokens. These are the reads the change reaches, not savings: the outline and any follow-up read still cost tokens.
 - Read guard and `lean symbols` outline JSON (top-level keys with line ranges), YAML (top-level keys), SQL (statements grouped by table) and `.log`/`.txt` (first and last lines). A one-line JSON file is not guarded.
 - The pruning hook also accepts `rm`, `Remove-Item` and `git add` (without flags that print) as silent setup steps, and a final `| head`, `| tail` or `| Select-Object -First/-Last`. A test run cut this way is left untouched, so a cut-off failure is never reported as passed. On the recorded sessions of four projects this pruned no additional output: 98% of chained-command output came from chains with `cat`, `sed`, `grep` or `head`.
 
 ### Fixed
+- Test output: a pytest summary such as `1 failed, 3 passed in 0.5s` is no longer removed, and a run is not reported as passed when the command failed or shows no pass summary.
+- `git status` keeps `nothing to commit, working tree clean`; listing a `node_modules`, `dist` or `build` folder is no longer folded away; `lean prune git log` keeps 15 whole commits instead of 15 lines.
+- `.lean/logs/` gets its own `.gitignore`, so raw output is not committed in projects that do not ignore `.lean/`.
+- Security: the read guard acts only on files inside the project, and its outline no longer quotes file lines.
+- Security: on Windows, `lean prune` no longer lets `cmd.exe` expand `%VAR%` inside an argument.
+- Security: MCP compaction leaves an array as it is when its table would be very large or mostly empty.
 - Windows: `lean init` no longer crashes with `EPERM` when a settings file is briefly open elsewhere; the write is retried.
 - `lean prune` keeps arguments containing spaces, quotes or shell characters as single arguments.
 - `lean symbols`: a one-line arrow function no longer gets a line range that runs to the next symbol.

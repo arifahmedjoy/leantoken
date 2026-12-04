@@ -265,8 +265,9 @@ ${END}
       PostToolUse: this.hookGroups(),
       // Whole-file reads of large files get the outline once (the hook skips ranged and small reads itself)
       PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command, timeout: 10 }] }],
-      // Refreshes .lean/MEMORY.md in the background; prints nothing, so no context is added
-      SessionStart: [{ hooks: [{ type: 'command', command, timeout: 10 }] }]
+      // Refreshes .lean/MEMORY.md in the background; prints nothing, so no context is added.
+      // async: the chat does not wait for Node to start
+      SessionStart: [{ hooks: [{ type: 'command', command, timeout: 10, async: true }] }]
     };
   }
 
@@ -296,7 +297,7 @@ ${END}
 
   /** True when the installed hook has this version's command filters (paths are checked separately). */
   claudeHookCurrent(settingsPath) {
-    const filters = groups => groups.map(g => `${g.matcher}:${(g.hooks || []).filter(h => this.isOurHook(h)).map(h => h.if).join(',')}`).join('|');
+    const filters = groups => groups.map(g => `${g.matcher}:${(g.hooks || []).filter(h => this.isOurHook(h)).map(h => `${h.if}${h.async ? '&' : ''}`).join(',')}`).join('|');
     try {
       const hooks = this.readSettings(settingsPath).hooks || {};
       return Object.entries(this.hookEvents()).every(([event, wanted]) =>

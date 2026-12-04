@@ -48,6 +48,7 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 - **MCP results** (`src/core/compact.js`): a `PostToolUse` hook on `mcp__.*` rewrites large JSON losslessly (arrays of objects as `{columns, rows}`) and returns the same shape it received (a string or content blocks). It leaves results with 16+ digit or exponent numbers alone, since `JSON.parse` could change them. Nothing is spooled, because nothing is removed.
 - **Read guard** (`claudePreToolUse` in `src/core/hooks.js`): a `PreToolUse` hook on `Read`. A whole-file Read, or one from the top with `limit` ≥ 300 (never with `pages`), of a code, Markdown, JSON, YAML, SQL, log or text file of 10 KB–4 MB is denied once. The deny reason carries the file's outline from `SymbolIndexer.outlineForGuard` (line ranges, ≤600 tokens, fenced as file content). It is used only when the outline has line ranges and is at most 25% of the file. A second whole Read of the same file within 30 minutes is allowed, because Claude Code's Edit needs a full read. After 2 such retries the file is never guarded again in that project. State is one JSON file per project in LeanToken's config folder (`<config>/leantoken/read-guard/`), written atomically. If it cannot be written, the Read is allowed. Fail-open on every error.
 - **Session start** (`claudeSessionStart`): a `SessionStart` hook. In projects with a real `.lean/` folder, when `.lean/MEMORY.md` is over an hour old and a newer transcript exists, it spawns `lean learn` detached (argument array, no shell). It prints nothing, so it adds no context.
+  The hook is registered with `async: true`, so chat start-up does not wait for it.
 - One hook command serves all three events; `bin/lean.js hook claude` dispatches on the payload's `hook_event_name`.
 - **Engine Rules**:
   1. `git status`: Strips untracked noise, branch up-to-date verbosity, hints ("(use \"git add ...\")"). Keeps modified/staged lists with count summaries.
@@ -58,6 +59,7 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 
 ### Subsystem 2: Local CCR (Compress-Cache-Retrieve) Spooler
 - Whenever output is pruned, the raw stream is saved to `.lean/logs/<time>-<command>.log`. The 20 newest logs are kept.
+- `.lean/logs/.gitignore` (`*`) keeps raw output out of commits. A test run is summarized as passed only when it succeeded and shows a pass summary.
 - The pruned output ends with a one-line notice:
   `[LeanToken: -Y% tokens | full output: .lean/logs/<time>-<command>.log]`
 - If an agent needs the full output, it reads that file.
@@ -85,6 +87,9 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 
 ### Writes to disk (security)
 - `.lean/` writes (logs, stats, learned state, MEMORY.md) are refused when `.lean` or `.lean/logs` is a symlink or junction (`safeDir` in `telemetry.js`), so a cloned repository cannot redirect writes or log deletions. Claude settings files are written through a temp file and rename.
+- The read guard only acts on files inside the project and returns an outline without file lines.
+- MCP compaction is bounded (200,000 table cells per result, at most 4 cells per key present).
+- Windows `lean prune` starts `.exe` targets without a shell; for `cmd.exe` targets, `%` is escaped and arguments with line breaks are refused.
 
 ### Subsystem 6: Session Audit (`src/core/audit.js`)
 - `lean audit` reads the same session files as the learner. It reports model token usage, shell output pruned and not pruned (by reason, using the hook's own `normalizeCommand` and routes), file reads, identical re-reads, large whole-file reads and the most-read files.
