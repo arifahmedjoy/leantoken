@@ -1,3 +1,8 @@
+---
+title: "Global Efficiency Audit and Improvement Prompt"
+description: "Measured LeanToken audit results, identified loopholes, and the improvement prompt."
+---
+
 # LeanToken Global Efficiency Audit & Improvement Prompt
 
 **Date:** 2026-12-04  
