@@ -123,7 +123,12 @@ switch (command) {
     
     // Execute target command synchronously with high precision
     const start = process.hrtime.bigint();
-    const proc = spawnSync(targetCmd[0], targetCmd.slice(1), {
+    // The shell gets one string: quote arguments it would split or interpret.
+    // A single argument is a whole command line and is passed as it is.
+    const quote = a => (/^[\w@%+=:,./\\-]+$/.test(a) ? a
+      : process.platform === 'win32' ? `"${a.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, '$1$1')}"`
+        : `'${a.replace(/'/g, `'\\''`)}'`);
+    const proc = spawnSync(targetCmd.length === 1 ? targetCmd[0] : targetCmd.map(quote).join(' '), {
       encoding: 'utf-8',
       shell: true,
       maxBuffer: 50 * 1024 * 1024

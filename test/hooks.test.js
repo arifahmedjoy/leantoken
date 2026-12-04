@@ -77,7 +77,15 @@ function testClaudeHook() {
 
   const call = command => claudePostToolUse({ tool_input: { command }, tool_response: res }, { cwd });
   assert.strictEqual(call('cat README.md'), null, 'content reads untouched');
-  assert.strictEqual(call('npm test | tail -5'), null, 'compound commands untouched');
+  assert.strictEqual(call('npm test | tail -5'), null, 'a cut-off test run is never summarized as passed');
+  assert.strictEqual(call('npm test | grep x'), null, 'other pipes untouched');
+  assert.strictEqual(call('cat a.txt && npm test'), null, 'chains with printing steps untouched');
+  assert.strictEqual(normalizeCommand('rm -rf dist build && git add -A && npm run build 2>&1 | tail -20'), 'npm run build');
+  assert.strictEqual(normalizeCommand('Remove-Item -Recurse -Force dist; npm run build | Select-Object -Last 5'), 'npm run build');
+  assert.strictEqual(normalizeCommand('git diff | head -n 50'), 'git diff');
+  for (const printing of ['rm -v a && npm test', 'git add -n . && git status', 'git status && git diff', 'rm a\ncat b && npm test']) {
+    assert.strictEqual(normalizeCommand(printing), null, printing);
+  }
   assert.strictEqual(call('lean prune npm test'), null, 'explicit lean calls untouched');
   assert.strictEqual(claudePostToolUse({ tool_input: { command: 'npm test' }, tool_response: { ...res, backgroundTaskId: 'b1' } }, { cwd }), null, 'background tasks untouched');
   assert.strictEqual(claudePostToolUse(null), null, 'fail-open on bad payload');
@@ -107,6 +115,31 @@ function testReadGuard() {
 
   assert.strictEqual(read({ file_path: path.join(cwd, 'big.js'), offset: 10, limit: 20 }, t0), null, 'ranged reads untouched');
   assert.strictEqual(read({ file_path: path.join(cwd, 'small.js') }, t0), null, 'small files untouched');
+  fs.writeFileSync(path.join(cwd, 'ranged.js'), big);
+  assert.strictEqual(read({ file_path: 'ranged.js', offset: 400, limit: 500 }, t0), null, 'ranges further down untouched');
+  assert(read({ file_path: 'ranged.js', offset: 1, limit: 2000 }, t0), 'a read from the top with a large limit is guarded');
+  assert.strictEqual(read({ file_path: 'ranged.js', offset: 1, limit: 2000 }, t0 + 1000), null, 'repeating it is allowed');
+
+  const rows = n => Array.from({ length: n }, (_, i) => i);
+  const formats = {
+    'data.json': JSON.stringify({ alpha: rows(900).map(i => `value ${i}`), 'be"ta': { gamma: rows(300) } }, null, 2),
+    'conf.yml': rows(20).map(i => `section${i}:\n${'  key: some configured value here\n'.repeat(30)}`).join(''),
+    'dump.sql': `CREATE TABLE a (id int);\n${'INSERT INTO a VALUES (1);\n'.repeat(600)}`,
+    'app.log': rows(500).map(i => `2026-01-01 info request ${i} handled`).join('\n')
+  };
+  for (const [name, body] of Object.entries(formats)) {
+    assert(body.length > GUARD_MIN_BYTES, `${name} fixture size`);
+    fs.writeFileSync(path.join(cwd, name), body);
+    const r = read({ file_path: name }, t0);
+    assert(r && /L\d+-\d+/.test(r.hookSpecificOutput.permissionDecisionReason), `${name} answered with an outline`);
+  }
+  fs.writeFileSync(path.join(cwd, 'min.json'), JSON.stringify({ a: rows(5000) }));
+  assert.strictEqual(read({ file_path: 'min.json' }, t0), null, 'one-line JSON has no ranges to point to');
+
+  const { SymbolIndexer } = require('../src/core/symbol_indexer');
+  fs.writeFileSync(path.join(cwd, 'arrow.js'), 'class A {\n  init() {\n    const rel = f => g(f || \'(\');\n    const two = x =>\n      x + 1;\n    return rel(two);\n  }\n}\n');
+  const outline = new SymbolIndexer().extract(path.join(cwd, 'arrow.js')).output;
+  assert(/L3-3 const rel/.test(outline) && !/L4-4 const two/.test(outline), outline);
   assert.strictEqual(read({ file_path: path.join(cwd, 'missing.js') }, t0), null, 'missing file: fail-open');
   assert.strictEqual(read({ file_path: path.join(cwd, 'shot.png') }, t0), null, 'images untouched');
   assert.strictEqual(claudePreToolUse({ tool_name: 'Bash', tool_input: { command: 'cat big.js' }, cwd }), null, 'other tools untouched');
@@ -184,6 +217,27 @@ function testInstallAllEventsAndCap() {
   console.log('  ✓ install/remove covers PostToolUse, PreToolUse, SessionStart; opt-in context cap');
 }
 
+function testMcpCompaction() {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-mcp-'));
+  const items = Array.from({ length: 40 }, (_, i) => ({ id: i, customer_name: `c${i}`, invoice_total: '10.00', paid_date: null, ...(i % 2 ? { memo: 'm' } : {}) }));
+  const text = JSON.stringify({ total_count: 40, items }, null, 2);
+  const call = response => claudePostToolUse({ tool_name: 'mcp__x__list', tool_input: {}, tool_response: response }, { cwd });
+  const out = call(text).hookSpecificOutput.updatedToolOutput;
+  const [note, body] = out.split('\n');
+  assert(/^\[LeanToken: -\d+% tokens, no data dropped/.test(note) && out.length < text.length * 0.85, note);
+  const { columns, rows } = JSON.parse(body).items;
+  const back = rows.map(r => Object.fromEntries(columns.map((c, i) => [c, r[i]]).filter(([, v]) => v !== '∅')));
+  assert.deepStrictEqual(back, items, 'every item, key and value survives');
+  const image = { type: 'image', data: 'x' };
+  const blocks = call([{ type: 'text', text }, image]).hookSpecificOutput.updatedToolOutput;
+  assert(blocks[0].text === out && blocks[1] === image, 'content-block shape kept');
+  assert(!fs.existsSync(path.join(cwd, '.lean')), 'no .lean/ created for MCP results');
+  for (const left of ['plain text '.repeat(500), '{"a":1}', text.replace('"id": 3,', '"id": 12345678901234567,'), text.replace('"c3"', '"∅"'), { content: text }, null]) {
+    assert.strictEqual(call(left), null, 'left as it is');
+  }
+  console.log('  ✓ MCP JSON compacted without losing data, shape kept');
+}
+
 module.exports = {
   run() {
     console.log('Testing Hooks & Routing:');
@@ -194,5 +248,6 @@ module.exports = {
     testReadGuard();
     testSessionStartLearn();
     testInstallAllEventsAndCap();
+    testMcpCompaction();
   }
 };

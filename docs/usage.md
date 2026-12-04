@@ -92,26 +92,34 @@ lean uninstall
   the command that removes the CLI itself.
 - `hook claude` is called by Claude Code's hooks, not by people. One command
   serves three events:
-  - **Read guard** (`PreToolUse` on `Read`): a whole-file read of a code or
-    Markdown file of 20 KB–4 MB gets the file's outline (each section's line
+  - **Read guard** (`PreToolUse` on `Read`): a whole-file read, or a read from
+    the top with a `limit` of 300 or more lines, of a code, Markdown, JSON,
+    YAML, SQL, log or text file of 10 KB–4 MB gets the file's outline (each section's line
     range) instead, once. The agent then reads the range it needs. Reading the
     same file whole again within 30 minutes is allowed, for example before an
     edit. A file read whole again twice after being guarded is never guarded
-    again in that project. Small files, ranged reads, images, PDFs and
+    again in that project. Small files, other ranged reads, images, PDFs and
     notebooks are never touched. State is kept in LeanToken's config folder,
     not in your repository.
   - **Automatic learning** (`SessionStart`): in projects with `.lean/`,
     `.lean/MEMORY.md` is refreshed in the background when newer sessions exist
     and it is over an hour old. Nothing is added to the agent's context.
+  - **MCP results** (`PostToolUse` on `mcp__.*`): a JSON result of 1,500 or
+    more characters has its arrays of objects shown as `{columns, rows}` (`∅`
+    marks a key the item did not have) when that makes it at least 15% smaller.
+    No data is dropped. Text, images and results with numbers too large to
+    keep exactly are left as they are.
   - **Pruning** (`PostToolUse`), below.
 
   The pruning hook prunes test
   runs, builds and installs, `git status`, `git diff` and directory listings,
   and leaves all other output untouched. The command may be preceded by steps
-  that print nothing: `cd`, `pushd`, `export X=..`, `$env:X = ..`, `mkdir`, and
-  `source <venv>/bin/activate`. For example, `cd api && npm test` is pruned.
-  Pipes, `;`/`&&` chains with other commands, and `$(...)` leave the output
-  untouched. Claude Code starts the hook only for commands the pruner can
+  that print nothing: `cd`, `pushd`, `export X=..`, `$env:X = ..`, `mkdir`,
+  `rm`, `Remove-Item`, `git add`, and `source <venv>/bin/activate`, and
+  followed by `| head`, `| tail` or `| Select-Object -First/-Last` (except for
+  test runs, where a cut-off failure must not read as a pass). For example,
+  `cd api && npm test` is pruned. Other pipes, `;`/`&&` chains with other
+  commands, and `$(...)` leave the output untouched. Claude Code starts the hook only for commands the pruner can
   shrink, such as `npm`, `pytest`, `git status`, `git diff`, `python -m` and
   `docker build`. It does not start it for `cat`, `grep` or `python script.py`,
   so those cost no extra time. If the agent
@@ -127,7 +135,9 @@ lean uninstall
   their size, for example `L13-314 class CommandPruner (~2.9k tok)`. For Markdown it prints the heading tree with each
   section's line range and size, for example
   `L40-128 ## 4. Architecture (~2.8k tok)`. Headings inside code fences are
-  ignored, and documents with more than 60 headings show levels 1-3. Read one
+  ignored, and documents with more than 60 headings show levels 1-3. JSON and
+  YAML list top-level keys, SQL lists statements grouped by table, and `.log`
+  and `.txt` files show their first and last lines. Read one
   section with `sed -n 40,128p file` or the Read tool's offset/limit.
   Other individual files use a generic line-based summary. A directory scan
   includes supported files in that directory, not nested directories. These
@@ -184,7 +194,8 @@ For persistent profile integration, source the hook using the location of your
 checkout; both hooks resolve the CLI relative to their own files.
 
 Hooks redirect selected commands through `lean prune`; use the CLI directly if
-you do not want that shell behavior.
+you do not want that shell behavior. Inside Claude Code (`CLAUDECODE` set) they
+define nothing, because the Claude Code hook already prunes.
 
 ## Local data
 

@@ -30,7 +30,7 @@ function testSetupPrefixes() {
   assert.strictEqual(normalizeCommand('$env:CI = "1"; npm test'), 'npm test');
   assert.strictEqual(normalizeCommand('cd x && cat a && git status'), null, 'output-producing step before the command');
   assert.strictEqual(normalizeCommand('export X=$(whoami) && npm test'), null, 'substitution rejected');
-  assert.strictEqual(normalizeCommand('npm test | tail -5'), null, 'pipes rejected');
+  assert.strictEqual(normalizeCommand('npm test | tee out.txt'), null, 'pipes other than a line filter rejected');
   console.log('  ✓ hook accepts silent setup steps (cd, export, $env:, mkdir, venv activate) before one command');
 }
 
@@ -66,6 +66,24 @@ function fakeSession(configDir, cwd, entries) {
     lines.push(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: e.output, is_error: !!e.error }] } }));
   }
   fs.writeFileSync(path.join(dir, 's1.jsonl'), lines.join('\n'));
+}
+
+function testAuditMcp() {
+  const { audit, format } = require('../src/core/audit');
+  const project = tmp('lean-amcp-');
+  const config = tmp('lean-amcpc-');
+  const note = '[LeanToken: -50% tokens, no data dropped: arrays of objects are shown as {columns, rows}]';
+  fakeSession(config, project, [{ name: 'mcp__x__list', input: {}, output: `${note} ${'z'.repeat(1000)}` }]);
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    const r = audit(project);
+    assert(r.mcp.compacted === 1 && Math.abs(r.mcp.savedTokens - r.mcp.tokens) <= 1, JSON.stringify(r.mcp));
+    assert(format(r, project).includes('MCP tool output'), 'MCP section shown');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
+  }
+  console.log('  ✓ audit reports compacted MCP results');
 }
 
 function testAuditAndLearn() {
@@ -234,6 +252,7 @@ module.exports = {
     testSetupPrefixes();
     testMarkdownOutline();
     testAuditAndLearn();
+    testAuditMcp();
     testContextAndRereads();
     testStatuslineAndGuard();
     testUserWideHookNotDuplicated();

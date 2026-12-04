@@ -7,6 +7,7 @@ const tok = s => Math.ceil((s || '').length / 3.8); // same estimate as the prun
 // Only the hook's own footer at the very end of an output (not footer text quoted in source or logs)
 const FOOTER = /\[LeanToken: -(\d+)% tokens \| full output: [^\]\n]+\]\s*$/;
 const BIG = 400; // the hook's MIN_RAW_CHARS
+const MCP_NOTE = /^\[LeanToken: -(\d+)% tokens, no data dropped:/; // compact.js's note
 const LARGE_READ = 8000; // a whole-file read above this many characters should have been a section read
 const CTX_THRESHOLDS = [150000, 200000, 400000];
 const CTX_CAPS = [150000, 200000];
@@ -40,6 +41,7 @@ function audit(cwd = process.cwd(), options = {}) {
     sessions: 0, first: null, last: null, compactions: 0,
     usage: { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 },
     toolCalls: 0, shellCalls: 0, shellTokens: 0,
+    mcp: { calls: 0, tokens: 0, compacted: 0, savedTokens: 0 },
     pruned: { count: 0, sentTokens: 0, savedTokens: 0, byRoute: {} },
     skipped: {}, // reason -> { count, tokens }
     reads: { total: 0, tokens: 0, repeated: 0, repeatedTokens: 0, wholeLarge: 0, wholeLargeTokens: 0, files: {} },
@@ -116,6 +118,15 @@ function audit(cwd = process.cwd(), options = {}) {
         if (reads.some(x => x.whole) && c.output.length > LARGE_READ) { r.reads.wholeLarge++; r.reads.wholeLargeTokens += t; }
       }
 
+      if (c.name.startsWith('mcp__')) {
+        r.mcp.calls++;
+        r.mcp.tokens += t;
+        const note = MCP_NOTE.exec(c.output);
+        if (note && Number(note[1]) < 100) {
+          r.mcp.compacted++;
+          r.mcp.savedTokens += Math.round(t / (1 - Number(note[1]) / 100)) - t;
+        }
+      }
       if (c.name !== 'Bash' && c.name !== 'PowerShell') continue;
       r.shellCalls++;
       r.shellTokens += t;
@@ -185,6 +196,11 @@ function format(r, cwd = process.cwd()) {
       L('    costliest single outputs (weighted):');
       for (const t of r.toolCost.top) L(`      ~${fmt(t.weighted).padStart(11)} = ~${fmt(t.tokens)} tok × ${t.rereads} re-reads  ${t.tool}  ${t.what}`);
     }
+    L('');
+  }
+  if (r.mcp.calls) {
+    L('  MCP tool output (large JSON is compacted without dropping data)');
+    L(`    ${fmt(r.mcp.calls)} calls, ~${fmt(r.mcp.tokens)} tokens sent; compacted: ${fmt(r.mcp.compacted)} outputs, ~${fmt(r.mcp.savedTokens)} tokens saved`);
     L('');
   }
   L('  Shell output');

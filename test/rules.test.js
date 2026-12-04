@@ -56,7 +56,7 @@ function testMultiHostInit() {
     const settings = JSON.parse(fs.readFileSync('.claude/settings.local.json', 'utf8'));
     assert.deepStrictEqual(settings.permissions, { allow: ['Bash(ls:*)'] }, 'existing settings preserved');
     const ourGroups = settings.hooks.PostToolUse;
-    assert(ourGroups.every(g => g.hooks.every(h => h.command.includes('hook claude') && h.if)), 'filtered hooks installed');
+    assert(ourGroups.every(g => g.hooks.every(h => h.command.includes('hook claude') && (h.if || g.matcher === 'mcp__.*'))), 'filtered hooks installed');
     assert(ourGroups.some(g => g.hooks.some(h => h.if === 'Bash(npm *)')) && !ourGroups.some(g => g.hooks.some(h => /cat|grep|sed/.test(h.if))), 'hook skips content-read commands');
     assert(ourGroups[0].hooks[0].command.startsWith(`"${process.execPath.split(path.sep).join('/')}"`), 'hook uses absolute node path');
     assert(/^\.lean\/$/m.test(fs.readFileSync('.gitignore', 'utf8')), '.lean/ ignored');

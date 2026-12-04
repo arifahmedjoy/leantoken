@@ -239,6 +239,8 @@ ${END}
       ...Object.entries(HOOK_PREFIXES).map(([tool, prefixes]) => ({
         matcher: tool, hooks: prefixes.map(p => handler(`${tool}(${p} *)`))
       })),
+      // Large JSON results of MCP tools are rewritten losslessly (compact.js)
+      { matcher: 'mcp__.*', hooks: [{ type: 'command', command, timeout: 10 }] },
       // Feedback signal: the agent opened a raw log, so pruning was too aggressive for that command
       { matcher: 'Read', hooks: [handler('Read(**/.lean/logs/**)')] }
     ];

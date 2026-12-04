@@ -7,16 +7,22 @@ $script:LeanTokenCli = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($
 # The real git executable (git.exe on Windows, git elsewhere), resolved once
 $script:LeanTokenGit = (Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
 
-function git {
-    if ($args.Count -gt 0 -and @('status', 'st', 'diff', 'log') -contains $args[0]) {
-        & node $script:LeanTokenCli prune git @args
-    } else {
-        & $script:LeanTokenGit @args
+# Inside Claude Code the PostToolUse hook already prunes: wrapping there only adds a Node start-up
+if (-not $env:CLAUDECODE) {
+    function git {
+        if ($args.Count -gt 0 -and @('status', 'st', 'diff', 'log') -contains $args[0]) {
+            & node $script:LeanTokenCli prune git @args
+        } else {
+            & $script:LeanTokenGit @args
+        }
+    }
+
+    function pytest {
+        & node $script:LeanTokenCli prune pytest @args
+    }
+
+    # Banner for people only: captured output would carry it into an agent's context
+    if (-not [Console]::IsOutputRedirected) {
+        Write-Host "⚡ LeanToken shell hooks active" -ForegroundColor Cyan
     }
 }
-
-function pytest {
-    & node $script:LeanTokenCli prune pytest @args
-}
-
-Write-Host "⚡ LeanToken shell hooks active (zero-latency command pruning enabled)" -ForegroundColor Cyan

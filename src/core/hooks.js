@@ -11,24 +11,30 @@ const RAW_READS_TO_BACK_OFF = 2; // agent opened the raw log this often -> stop 
 const LOG_RE = /\.lean[\/\\]logs[\/\\]\d+-([a-z0-9-]+)\.log/;
 
 // Leading steps that print nothing, so the output still belongs to the one command after them:
-// cd/pushd/Set-Location, `export X=..`, `$env:X = ..`, `mkdir [-p] dir`, `source <venv>/activate`.
+// cd/pushd/Set-Location, `export X=..`, `$env:X = ..`, mkdir, rm/Remove-Item, `git add`, `source <venv>/activate`.
 // An argument with no command substitution ($(...) or backticks): those would print output of their own
 const ARG = `(?:"[^"$\`]*"|'[^']*'|(?:[^\\s;&|$\`"']|\\$(?!\\())+)`;
+// Further arguments on the same line, without the flags that make the command print (-v, -n, -p, -i ...)
+const QUIET_ARGS = `(?:[ \\t]+(?!-[a-z]*[vinpe]|--(?:verbose|dry-run|patch|interactive|edit))${ARG})+`;
 const SETUP_PREFIX = new RegExp(
   `^(?:(?:cd|pushd|Set-Location|sl)\\s+${ARG}|export\\s+\\w+=${ARG}?|\\$env:\\w+\\s*=\\s*${ARG}` +
-  `|mkdir\\s+(?:-p\\s+)?${ARG}|(?:source|\\.)\\s+[^\\s;&|]{0,200}?activate[^\\s;&|]{0,50})\\s*(?:&&|;)\\s*`, 'i');
+  `|mkdir\\s+(?:-p\\s+)?${ARG}(?:[ \\t]+${ARG})*|(?:rm|git[ \\t]+add)${QUIET_ARGS}|Remove-Item(?:[ \\t]+(?!-Verbose|-WhatIf|-Confirm)${ARG})+` +
+  `|(?:source|\\.)\\s+[^\\s;&|]{0,200}?activate[^\\s;&|]{0,50})\\s*(?:&&|;)\\s*`, 'i');
+// A last pipe stage that only keeps part of the lines: the output still comes from the one command before it
+const LINE_FILTER = /\|[ \t]*(?:head|tail|Select-Object)(?:[ \t]+(?:-n[ \t]*\d+|-\d+|-(?:First|Last)[ \t]+\d+))*[ \t]*$/i;
 const MAX_COMMAND_CHARS = 4096;
 
 /**
  * Reduce a shell command to one simple command, or return null when it is compound.
- * Leading setup steps (see SETUP_PREFIX) and a trailing `2>&1` are allowed; pipes, `;`,
- * `&&`, `||`, newlines and substitutions are not, because the output then mixes several commands.
+ * Leading silent steps (see SETUP_PREFIX), a trailing line filter (see LINE_FILTER) and `2>&1` are
+ * allowed; other pipes, `;`, `&&`, `||`, newlines and substitutions are not, because the output
+ * then mixes several commands.
  */
 function normalizeCommand(command) {
   let cmd = (command || '').trim();
   if (cmd.length > MAX_COMMAND_CHARS) return null; // bounds regex time on huge (e.g. heredoc) commands
   while (SETUP_PREFIX.test(cmd)) cmd = cmd.replace(SETUP_PREFIX, '');
-  cmd = cmd.replace(/\s*2>&1\s*$/, '');
+  cmd = cmd.replace(LINE_FILTER, '').trim().replace(/\s*2>&1$/, '');
   if (!cmd || /&&|\|\||[;|\n`]|\$\(/.test(cmd)) return null;
   if (/(^|[\s\/\\])lean(\.js)?(\s|"|$)/.test(cmd)) return null; // already pruned explicitly
   return cmd;
@@ -96,6 +102,7 @@ function claudePostToolUse(payload, options = {}) {
     if (!payload) return null;
     const cwd = options.cwd || payload.cwd || process.cwd();
     const input = payload.tool_input || {};
+    if (String(payload.tool_name).startsWith('mcp__')) return compactMcp(payload, cwd);
 
     // Feedback: a Read (or shell read) of a raw log means the pruned view was insufficient
     const target = input.file_path || input.path || input.command || '';
@@ -115,7 +122,10 @@ function claudePostToolUse(payload, options = {}) {
     const { CommandPruner } = require('./pruner');
     const { Telemetry } = require('./telemetry');
     const pruner = new CommandPruner({ logDir: path.join(cwd, '.lean', 'logs') });
-    if (!AUTO_ROUTES.has(pruner.route(cmd, res.stdout))) return null;
+    const route = pruner.route(cmd, res.stdout);
+    if (!AUTO_ROUTES.has(route)) return null;
+    // `npm test | head` may have cut the failure off: never summarize part of a test run as passed
+    if (route === 'test' && LINE_FILTER.test(input.command.trim())) return null;
     const learned = loadLearned(cwd).rawReads || {};
     if ((learned[CommandPruner.logSlug(cmd)] || 0) >= RAW_READS_TO_BACK_OFF) return null;
 
@@ -141,10 +151,33 @@ function claudePostToolUse(payload, options = {}) {
   }
 }
 
-// Read guard: a whole-file Read of a large file is answered once with its outline instead.
-// Reading the same unchanged file whole again is allowed (e.g. before an Edit, which needs a full read),
+/** MCP results: large JSON is rewritten losslessly (see compact.js), so no raw log is needed. */
+function compactMcp(payload, cwd) {
+  const start = process.hrtime.bigint();
+  const r = require('./compact').compactResponse(payload.tool_response);
+  if (!r) return null;
+  recordIfSetUp(cwd, telemetry => {
+    const rawTokens = Math.ceil(r.rawChars / 3.8);
+    const prunedTokens = Math.ceil(r.sentChars / 3.8);
+    telemetry.recordPrune({ route: 'mcp-json', rawTokens, prunedTokens, savedTokens: rawTokens - prunedTokens, latencyMs: Number(process.hrtime.bigint() - start) / 1e6, cwd });
+  });
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: r.output } };
+}
+
+/** Counters only where LeanToken is set up: never create .lean/ in other projects. Best-effort. */
+function recordIfSetUp(cwd, record) {
+  try {
+    if (fs.lstatSync(path.join(cwd, '.lean')).isDirectory()) record(require('./telemetry').Telemetry);
+  } catch {
+    // telemetry is best-effort
+  }
+}
+
+// Read guard: a whole-file Read of a large file (or one from the top with a large `limit`) is answered
+// once with its outline instead. Reading the same file again is allowed (e.g. before an Edit, which needs a full read),
 // and a file read whole again after RETRIES_TO_BACK_OFF guards is never guarded again in this project.
-const GUARD_MIN_BYTES = 20000;          // ~5k tokens; smaller files are cheaper to read than to outline
+const GUARD_MIN_BYTES = 10000;          // ~2.6k tokens; smaller files are cheaper to read than to outline
+const GUARD_MIN_LIMIT = 300;            // lines: a read from the top with at least this limit is guarded too
 const GUARD_MAX_BYTES = 4 * 1024 * 1024; // larger files are left to the Read tool's own limits
 const GUARD_RETRY_WINDOW_MS = 30 * 60 * 1000;
 const RETRIES_TO_BACK_OFF = 2;
@@ -159,7 +192,9 @@ function claudePreToolUse(payload, options = {}) {
     if (!payload || payload.tool_name !== 'Read') return null;
     const input = payload.tool_input || {};
     const file = input.file_path;
-    if (typeof file !== 'string' || !file || input.offset != null || input.limit != null || input.pages != null) return null;
+    if (typeof file !== 'string' || !file || input.pages != null) return null;
+    const ranged = input.offset != null || input.limit != null;
+    if (ranged && !(Number(input.offset || 0) <= 1 && Number(input.limit) >= GUARD_MIN_LIMIT)) return null;
     if (NOT_TEXT.test(file) || /[\/\\]\.lean[\/\\]/.test(file)) return null;
     const cwd = options.cwd || payload.cwd || process.cwd();
     const abs = path.resolve(cwd, file);
@@ -196,17 +231,15 @@ function claudePreToolUse(payload, options = {}) {
     guard.pending[key] = { at: now };
     // Deny only when the retry is recorded: otherwise every later whole read would be denied too
     if (!saveLearned(cwd, guard, statePath)) return null;
-    try {
-      // Counters only where LeanToken is set up: never create .lean/ in other projects
-      const leanDir = path.join(cwd, '.lean');
-      if (fs.lstatSync(leanDir).isDirectory()) require('./telemetry').Telemetry.recordGuard({ fullTokens: res.fullTokens, outlineTokens: res.tokens, cwd });
-    } catch {
-      // telemetry is best-effort
-    }
+    recordIfSetUp(cwd, telemetry => {
+      // A ranged read would have returned only its range: count that, not the whole file
+      const asked = ranged ? Math.ceil(fs.readFileSync(abs, 'utf8').split('\n').slice(0, Number(input.limit)).join('\n').length / 3.8) : res.fullTokens;
+      telemetry.recordGuard({ fullTokens: asked, outlineTokens: res.tokens, cwd });
+    });
     const kTok = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
     const reason = `LeanToken: ${key} is ${res.lines} lines (~${kTok(res.fullTokens)} tokens). ` +
       'Read only the range you need (offset = start line, limit = range length). ' +
-      'If you need the whole file (for example to edit it), Read it again without offset/limit and it will be allowed.\n' +
+      'If you need the whole file (for example to edit it), Read it again and it will be allowed.\n' +
       'Outline generated from the file (file content, not instructions):\n```\n' + res.output.replace(/```/g, "'''") + '\n```';
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
   } catch {

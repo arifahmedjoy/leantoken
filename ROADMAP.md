@@ -20,7 +20,7 @@ Second measurement (all 323 Claude Code sessions on one machine, 19,639 API call
 
 | Release | Shipped |
 | :--- | :--- |
-| Unreleased | `lean doctor --fix` and `--json`, sectioned doctor with a test run of the installed hook and checks for every hook event, colour in human-facing output (TTY only; `NO_COLOR` respected) |
+| Unreleased | Lossless compaction of large MCP JSON results; `lean prune` argument quoting; read guard from 10 KB, large reads from the top, JSON/YAML/SQL/log/text outlines; more silent setup steps and line filters accepted by the hook; shell hooks inactive inside Claude Code. `lean doctor --fix` and `--json`, sectioned doctor with a test run of the installed hook and checks for every hook event, colour in human-facing output (TTY only; `NO_COLOR` respected) |
 | 0.1.0 | Command pruner (`lean prune`), directive (minimal diffs, dense replies, grounding), symbol extraction, shell hooks |
 | 0.2.0 | Auto-detected multi-tool `init`, Claude Code `PostToolUse` auto-prune hook, adaptive back-off, build/install pruning, `doctor`, `remove`, `uninstall`, changelog-gated releases |
 | 0.2.1 | `.gitignore` cleanup on `remove` |
@@ -53,8 +53,8 @@ Second measurement (all 323 Claude Code sessions on one machine, 19,639 API call
 
 ## What We Are NOT Building (and Why)
 - **In-flight neural network / ONNX proxy**: adds 1.1–2.9 s latency for ~1% gain.
-- **Pruning file content** (`cat`, `Read`, `grep` results): the agent asked for it; cutting it causes re-reads and wrong answers. Reduce reads instead.
-- **Compacting MCP JSON output**: minifying 1,213 real JSON outputs saved 0.6% of their characters (0.4% of all MCP output). Not worth a hook call per MCP result.
+- **Pruning file content** (`cat`, `Read`, `Grep` results): the agent asked for it; cutting it causes re-reads and wrong answers. Reduce reads instead.
+- **Lossy MCP pruning** (array sampling, string truncation): an agent that totals a sample gives wrong answers. Minifying alone saves almost nothing; only the lossless table form is shipped.
 - **Replacing duplicate outputs**: identical re-reads were ~3% of large outputs in measured sessions. Not worth the risk of hiding content after a compaction.
 - **Electron desktop application**: large maintenance cost and no token savings.
 - **History prefix rewriting**: breaks provider prompt caching, causing ~10x cost increases ($0.30 vs $3.00/M).

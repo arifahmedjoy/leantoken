@@ -16,15 +16,19 @@ unset __LEAN_HOOK_FILE
 
 __lean() { node "$__LEAN_JS" "$@"; }
 
-git() {
-  case "$1" in
-    status|st|diff|log) __lean prune git "$@" ;;
-    *) command git "$@" ;;
-  esac
-}
+# Inside Claude Code the PostToolUse hook already prunes: wrapping there only adds a Node start-up
+if [ -z "${CLAUDECODE:-}" ]; then
+  git() {
+    case "$1" in
+      status|st|diff|log) __lean prune git "$@" ;;
+      *) command git "$@" ;;
+    esac
+  }
 
-pytest() {
-  __lean prune pytest "$@"
-}
+  pytest() {
+    __lean prune pytest "$@"
+  }
 
-echo "⚡ LeanToken shell hooks active (zero-latency command pruning enabled)"
+  # Banner for people only: captured output would carry it into an agent's context
+  if [ -t 1 ]; then echo "⚡ LeanToken shell hooks active"; fi
+fi

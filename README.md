@@ -23,8 +23,8 @@ Traditional token-compression tools may act as in-flight HTTP proxies. They inte
 ### The LeanToken Strategy
 Instead of paying a 2-second latency penalty to squeeze 1% out of uncached inputs, **LeanToken** attacks token waste at the source across four pillars:
 
-1. **Read less (section maps, symbols, read guard)**: `lean symbols <file>` gives every symbol (code) or section (Markdown) with its line range and size, so agents read one range instead of the whole file. In Claude Code, the read guard enforces it: a whole-file read of a large file gets the outline once; asking again reads the whole file.
-2. **Deterministic tool-output pruning (Claude Code hook / `lean prune`)**: folds noise from test runs, builds and installs, `git status`, `git diff` and listings. The raw output is always kept in `.lean/logs/`.
+1. **Read less (section maps, symbols, read guard)**: `lean symbols <file>` gives every symbol (code) or section (Markdown) with its line range and size, so agents read one range instead of the whole file. In Claude Code, the read guard enforces it: a whole-file read (or a large read from the top) of a file of 10 KB or more gets the outline once; asking again reads the whole file.
+2. **Deterministic tool-output pruning (Claude Code hook / `lean prune`)**: folds noise from test runs, builds and installs, `git status`, `git diff` and listings. The raw output is always kept in `.lean/logs/`. Large JSON results of MCP tools are rewritten as column/row tables, with no data dropped.
 3. **Dense replies**: the directive asks for telegraphic answers without preamble (output-token effect not yet measured).
 4. **Code churn discipline**: minimum viable diffs prevent context bloat over turns.
 5. **Out-of-band learning and measurement**: the session-start hook keeps `.lean/MEMORY.md` (maps of the files agents keep re-reading) up to date in the background, and `lean audit` measures what happened in real sessions, including context size, the largest cost.
@@ -42,7 +42,7 @@ So 0.3 targets reads first. Run `lean audit` in your own project to see where yo
 From all 323 Claude Code sessions on one machine (Nov 2026):
 
 - **Cache reads are ~70% of cost**: every API call re-reads the whole context. Context above 200k tokens was 40% of all cache-read tokens. That is the upper bound for the opt-in `lean init --global --context-cap=200000`, and `lean statusline` warns when you pass 200k.
-- **Read guard, replayed on those sessions**: 59 whole-file reads of large code/Markdown files would have received outlines of 13.4k tokens instead of 530.6k. In 25 of the 59, the file was edited later, so the agent needed the whole file anyway; there the guard costs one extra call.
+- **Read guard, replayed on those sessions** (at its earlier 20 KB threshold): 59 whole-file reads of large code/Markdown files would have received outlines of 13.4k tokens instead of 530.6k. In 25 of the 59, the file was edited later, so the agent needed the whole file anyway; there the guard costs one extra call.
 - **Each Read gains ~100–126 ms** (mostly Node.js start-up) for the read guard.
 
 ---

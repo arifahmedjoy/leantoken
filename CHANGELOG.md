@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- MCP results (Claude Code `PostToolUse` hook on `mcp__.*`): JSON of 1,500+ characters is rewritten without dropping data, showing arrays of objects as `{columns, rows}`, when that saves at least 15%. Replayed on the recorded sessions of four projects (193 large JSON results, ~372k tokens): about 74k tokens smaller, 84 results by 15% or more. Each MCP call now pays a hook start (Node.js start-up). `lean audit` has an "MCP tool output" section, and `lean stats` counts the route as `mcp-json`. Run `lean init --global` (or `lean init`) to install the new hook.
+
+### Changed
+- Read guard: files from 10 KB (was 20 KB) are guarded, and so is a read from the top (`offset` 0 or 1) with a `limit` of 300 lines or more. Replayed on the recorded sessions of four projects: 56 whole-file reads returned 10k–20k characters (~207k tokens) and 6 large reads from the top ~47k tokens. These are the reads the change reaches, not savings: the outline and any follow-up read still cost tokens.
+- Read guard and `lean symbols` outline JSON (top-level keys with line ranges), YAML (top-level keys), SQL (statements grouped by table) and `.log`/`.txt` (first and last lines). A one-line JSON file is not guarded.
+- The pruning hook also accepts `rm`, `Remove-Item` and `git add` (without flags that print) as silent setup steps, and a final `| head`, `| tail` or `| Select-Object -First/-Last`. A test run cut this way is left untouched, so a cut-off failure is never reported as passed. On the recorded sessions of four projects this pruned no additional output: 98% of chained-command output came from chains with `cat`, `sed`, `grep` or `head`.
+
+### Fixed
+- `lean prune` keeps arguments containing spaces, quotes or shell characters as single arguments.
+- `lean symbols`: a one-line arrow function no longer gets a line range that runs to the next symbol.
+- Shell hooks (`hooks.ps1`, `hooks.sh`): no wrappers inside Claude Code (`CLAUDECODE` set), where the `PostToolUse` hook already prunes, and the banner is printed only to a terminal.
+
 ## [0.4.2] - 2026-11-26
 
 ### Added

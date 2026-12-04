@@ -146,7 +146,7 @@ function testCodeLineRanges() {
         [7, 15, 'class Store'],
         [8, 10, 'method get(key)'],
         [11, 15, 'method set(key, value)'],
-        [16, 17, 'const save = (data) => ...'],
+        [16, 16, 'const save = (data) => ...'],
         [18, 18, 'export load']
       ]
     },

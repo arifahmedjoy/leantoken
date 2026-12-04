@@ -99,6 +99,15 @@ function testFailOpenSafety() {
   console.log(`  ✓ fail-open safety verified`);
 }
 
+function testPruneKeepsArguments() {
+  const { spawnSync } = require('child_process');
+  const lean = path.join(__dirname, '..', 'bin', 'lean.js');
+  const arg = 'two words & (more) it\'s';
+  const r = spawnSync(process.execPath, [lean, 'prune', 'node', '-e', 'process.stdout.write(process.argv[1])', arg], { encoding: 'utf8', cwd: LOG_DIR });
+  assert.strictEqual(r.stdout, arg, r.stderr);
+  console.log('  ✓ lean prune passes quoted arguments through unchanged');
+}
+
 module.exports = {
   run() {
     console.log('Testing CommandPruner:');
@@ -106,5 +115,6 @@ module.exports = {
     testLockfileDiffPruning();
     testPassingTestPruning();
     testFailOpenSafety();
+    testPruneKeepsArguments();
   }
 };

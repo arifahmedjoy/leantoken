@@ -1,6 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 
+// Non-code formats the read guard can outline
+const GUARD_TEXT_EXTS = ['.md', '.mdx', '.markdown', '.json', '.yaml', '.yml', '.sql', '.log', '.txt'];
+const PREVIEW_LINES = 8;
+
 /**
  * SymbolIndexer: Zero-MCP lightweight symbol/signature extractor
  * Provides instant structural awareness (<250 tokens per file)
@@ -63,6 +67,9 @@ class SymbolIndexer {
     const extractor = this.codeExtractorFor(ext);
     if (extractor) return this.withLineRanges(content, extractor);
     if (ext === '.json') return this.extractJsonSchema(content);
+    if (['.yaml', '.yml'].includes(ext)) return this.extractYamlOutline(content);
+    if (ext === '.sql') return this.extractSqlOutline(content);
+    if (['.log', '.txt'].includes(ext)) return this.extractPreview(content);
     if (['.md', '.mdx', '.markdown'].includes(ext)) return this.extractMarkdownOutline(content);
     return this.extractGenericSymbols(content);
   }
@@ -109,6 +116,7 @@ class SymbolIndexer {
       for (let j = k + 1; j < entries.length; j++) {
         if (entries[j].start > e.start && entries[j].depth <= d) { end = entries[j].start - 1; break; }
       }
+      if (extractor === 'extractJavaScriptSymbols' && e.text.trim().startsWith('const ') && this.isOneLineStatement(lines, e.start - 1)) end = e.start;
       let size = '';
       if (d === topIndent) {
         const tok = Math.ceil((offsets[end] - offsets[e.start - 1]) / 3.8);
@@ -116,6 +124,22 @@ class SymbolIndexer {
       }
       return `${'  '.repeat(d + 1)}L${e.start}-${end} ${e.text.trim()}${size}`;
     });
+  }
+
+  /** True when the statement on line i ends there: brackets balance and the next line does not continue it. */
+  isOneLineStatement(lines, i) {
+    const code = lines[i].replace(/(["'`])(?:\\.|(?!\1)[^\\])*\1/g, '""').replace(/\/\/.*$/, '').trim();
+    let depth = 0;
+    for (const ch of code) {
+      if ('([{'.includes(ch)) depth++;
+      else if (')]}'.includes(ch)) depth--;
+    }
+    if (depth !== 0 || /(=>|[=+\-*/&|?:,.])$/.test(code)) return false;
+    if (code.endsWith(';')) return true;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    if (j >= lines.length) return true;
+    return lines[j].search(/\S/) <= lines[i].search(/\S/) && !/^[.?:&|+\-*/({[]/.test(lines[j].trim());
   }
 
   /** CommonJS `module.exports = { a, b }` entries, each tagged with the statement's line. */
@@ -140,7 +164,7 @@ class SymbolIndexer {
     try {
       const fullPath = path.resolve(filePath);
       const ext = path.extname(fullPath).toLowerCase();
-      if (!this.codeExtractorFor(ext) && !['.md', '.mdx', '.markdown'].includes(ext)) return null;
+      if (!this.codeExtractorFor(ext) && !GUARD_TEXT_EXTS.includes(ext)) return null;
       const buf = fs.readFileSync(fullPath);
       if (buf.subarray(0, 8000).includes(0)) return null;
       const content = buf.toString('utf8');
@@ -394,16 +418,91 @@ class SymbolIndexer {
     return symbols;
   }
 
+  /** Top-level keys of a JSON file; each gets its line range when the file spans several lines. */
   extractJsonSchema(code) {
     try {
       const obj = JSON.parse(code);
+      const lineCount = this.countLines(code);
       if (Array.isArray(obj)) {
-        return [`  Array with ${obj.length} items (type: ${typeof obj[0]})`];
+        const range = lineCount > 1 ? `L1-${lineCount} ` : '';
+        return [`  ${range}Array with ${obj.length} items (type: ${typeof obj[0]})`];
       }
-      return Object.keys(obj).slice(0, 15).map(k => `  key: "${k}" (${typeof obj[k]})`);
+      const keys = Object.keys(obj).slice(0, 15);
+      const starts = lineCount > 1 ? this.jsonKeyLines(code) : new Map();
+      const sorted = [...starts.values()].sort((a, b) => a - b);
+      return keys.map(k => {
+        const start = starts.get(k);
+        const next = start ? sorted.find(n => n > start) : null;
+        const range = start ? `L${start}-${next ? next - 1 : lineCount} ` : '';
+        return `  ${range}key: "${k}" (${typeof obj[k]})`;
+      });
     } catch {
       return ['  Invalid JSON'];
     }
+  }
+
+  /** Line of each top-level key of a (valid) JSON object, in one pass. */
+  jsonKeyLines(code) {
+    const found = new Map();
+    let depth = 0;
+    let line = 1;
+    for (let i = 0; i < code.length; i++) {
+      const ch = code[i];
+      if (ch === '\n') line++;
+      else if (ch === '{' || ch === '[') depth++;
+      else if (ch === '}' || ch === ']') depth--;
+      else if (ch === '"') {
+        let j = i + 1;
+        while (j < code.length && code[j] !== '"') j += code[j] === '\\' ? 2 : 1;
+        if (depth === 1) {
+          let k = j + 1;
+          while (/\s/.test(code[k] || '')) k++;
+          if (code[k] === ':') found.set(JSON.parse(code.slice(i, j + 1)), line);
+        }
+        i = j;
+      }
+    }
+    return found;
+  }
+
+  countLines(text) {
+    const lines = text.split('\n');
+    return lines.length > 1 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
+  }
+
+  /** `[{ start, text }]` -> entries whose range runs to the line before the next one. */
+  asRanges(entries, lineCount) {
+    return entries.map((e, k) => `  L${e.start}-${k + 1 < entries.length ? entries[k + 1].start - 1 : lineCount} ${e.text}`);
+  }
+
+  extractYamlOutline(text) {
+    const entries = [];
+    text.split('\n').forEach((line, i) => {
+      const m = /^([^\s#\-][^:#]{0,80}):(\s|$)/.exec(line);
+      if (m) entries.push({ start: i + 1, text: `${m[1]}:` });
+    });
+    return entries.length ? this.asRanges(entries, this.countLines(text)) : this.extractPreview(text);
+  }
+
+  /** One entry per statement; a run of statements on the same table (e.g. INSERTs) is one entry. */
+  extractSqlOutline(text) {
+    const entries = [];
+    text.split('\n').forEach((line, i) => {
+      if (!/^\s*(CREATE|ALTER|DROP|INSERT INTO|UPDATE|DELETE FROM|COPY)\b/i.test(line)) return;
+      const head = line.trim().split(/\s*\(|\s+(?:VALUES|SET|WHERE|FROM stdin)\b/i)[0].slice(0, 90);
+      if (!entries.length || entries[entries.length - 1].text !== head) entries.push({ start: i + 1, text: head });
+    });
+    return entries.length ? this.asRanges(entries, this.countLines(text)) : this.extractPreview(text);
+  }
+
+  /** First and last lines of unstructured text (logs, plain text), with their line numbers. */
+  extractPreview(text) {
+    const lines = text.split('\n');
+    const n = this.countLines(text);
+    const show = (from, to) => lines.slice(from - 1, to).map(l => `  | ${l.replace(/\r$/, '').slice(0, 110)}`);
+    if (n <= PREVIEW_LINES * 2) return show(1, Math.min(n, PREVIEW_LINES));
+    return [`  L1-${PREVIEW_LINES} first lines:`, ...show(1, PREVIEW_LINES),
+      `  L${n - PREVIEW_LINES + 1}-${n} last lines (of ${n}):`, ...show(n - PREVIEW_LINES + 1, n)];
   }
 
   /**
