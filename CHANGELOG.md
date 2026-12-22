@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `lean doctor --report`: user and host names are masked as substrings again; under `~` and the temporary folder only exact LeanToken and AI-tool config files stay readable, and other paths are masked to the end of the path, spaces included.
+
 ## [0.5.6] - 2026-12-22
 
 ### Fixed

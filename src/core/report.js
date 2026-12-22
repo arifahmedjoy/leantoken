@@ -20,13 +20,14 @@ function makeSanitizer(cwd, env = {}) {
   const names = keep([[env.host || safe(() => os.hostname(), ''), '<host>'], [user, '<user>']]);
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A literal matches with either path separator and any case (Windows paths differ in both)
-  const toRes = list => list.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+') + '(?![\\w-])', 'gi'), label]);
-  const folderRes = toRes(folders), nameRes = toRes(names);
+  const toRes = (list, tail = '') => list.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+') + tail, 'gi'), label]);
+  const folderRes = toRes(folders, '(?![\\w-])'), nameRes = toRes(names); // names match as substrings
   return text => {
     let t = String(text == null ? '' : text);
     for (const [re, label] of folderRes) t = t.replace(re, label);
-    // Under the home and temporary folders only LeanToken's and the AI tools' own dot-folders stay readable
-    t = t.replace(/(~|<tmp>)[\\/](?!\.(?:claude|gemini|codeium|lean|config)(?:[\\/]|$|\s))[^\s"'`),;]*/g, '$1/<path>');
+    // Under the home and temporary folders only these exact files and folders stay readable; the rest of the path
+    // (spaces included, up to a comma, quote, bracket or line end) is masked
+    t = t.replace(/(~|<tmp>)[\\/](?!(?:\.claude[\\/](?:settings(?:\.local)?\.json|CLAUDE\.md)|\.gemini[\\/]GEMINI\.md|\.codeium[\\/]windsurf|\.config[\\/]leantoken|\.claude|\.gemini|\.lean)(?=$|[\s"'`),;:]))(?:(?!, | \(|["'`)\r\n]).)*/g, '$1/<path>');
     t = t.replace(/\\\\[\w.$-]+\\[^\s"'`),;]*/g, '<path>');
     for (const [re, label] of nameRes) t = t.replace(re, label);
     return t

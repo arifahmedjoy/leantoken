@@ -41,6 +41,8 @@ function testReportIsSanitized() {
   for (const leak of ['fileserver', 'my client', 'jane doe', 'other']) assert(!uncOut.includes(leak), `UNC masked: ${leak} in ${uncOut}`);
   const sib = makeSanitizer('C:\\Users\\jdoe\\proj', { home: 'C:\\Users\\jdoe', host: 'zzhost', user: 'zzuser', tmp: 'C:\\Temp' })('C:\\Users\\jdoe\\Documents\\acme-secret\\a.js, C:\\Users\\jdoe2\\x, C:\\Users\\jdoe\\.claude\\settings.json');
   assert(!sib.includes('acme-secret') && !sib.includes('jdoe2') && sib.includes('~/.claude/settings.json'.replace(/\//g, '\\')) || sib.includes('~/.claude'), `home tail and sibling masked: ${sib}`);
+  const sp = makeSanitizer('C:\\w\\p', { home: 'C:\\Users\\jdoe', host: 'zzhost', user: 'jdoe', tmp: 'C:\\Temp' })('C:\\Users\\jdoe\\OneDrive - Acme Corp\\x\\lean.js, C:\\Users\\jdoe\\.claude\\projects\\acme\\x, C:\\Users\\jdoe\\.claude\\settings.json, user xjdoex');
+  assert(!/Acme|OneDrive|jdoe/i.test(sp) && sp.includes('settings.json'), `spaces, dot-folder subpaths, user substring masked: ${sp}`);
   const cwd = tmp('lean-rep-secret-client-');
   const { markdown, data } = buildReport(cwd, { result: { success: true, summary: { ok: 1, warn: 0, bad: 0 }, checks: [{ section: 'Environment', level: 'ok', text: `LeanToken at ${cwd}${path.sep}x, user ${os.userInfo().username}` }] } });
   assert(!markdown.includes(cwd) && !JSON.stringify(data).includes(cwd), 'project path is masked in both forms');
