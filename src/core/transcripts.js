@@ -31,13 +31,14 @@ function projectTranscriptDir(cwd = process.cwd(), home) {
 }
 
 /** Session files, newest first. */
-function listTranscripts(cwd = process.cwd(), home) {
+function listTranscripts(cwd = process.cwd(), home, since = 0) {
   const dir = projectTranscriptDir(cwd, home);
   if (!dir) return [];
   return fs.readdirSync(dir)
     .filter(n => n.endsWith('.jsonl'))
     .map(n => path.join(dir, n))
     .map(f => ({ f, t: fs.statSync(f).mtimeMs }))
+    .filter(x => x.t >= since)
     .sort((a, b) => b.t - a.t)
     .map(x => x.f);
 }
@@ -63,6 +64,8 @@ function readSession(file) {
   const seenMsg = new Set();
   const contexts = [];
   const cacheReads = [];
+  const cacheWrites = [];
+  const times = []; // ms, parallel to contexts
   const epochStarts = [0];
   let compactions = 0;
   let first = null;
@@ -86,6 +89,8 @@ function readSession(file) {
       usage.output += u.output_tokens || 0;
       contexts.push((u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0));
       cacheReads.push(u.cache_read_input_tokens || 0);
+      cacheWrites.push(u.cache_creation_input_tokens || 0);
+      times.push(Date.parse(o.timestamp) || 0);
     }
     if (!Array.isArray(m.content)) continue;
     for (const b of m.content) {
@@ -103,7 +108,7 @@ function readSession(file) {
       }
     }
   }
-  return { file, id: path.basename(file, '.jsonl'), calls, usage, compactions, first, last, contexts, cacheReads, epochStarts };
+  return { file, id: path.basename(file, '.jsonl'), calls, usage, compactions, first, last, contexts, cacheReads, cacheWrites, times, epochStarts };
 }
 
 /**

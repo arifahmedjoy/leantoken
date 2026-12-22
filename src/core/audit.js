@@ -1,5 +1,5 @@
 const path = require('path');
-const { listTranscripts, readSession, rereads, fileReads, normalizeFile } = require('./transcripts');
+const { listTranscripts, readSession, rereads, fileReads, normalizeFile, projectsRoot } = require('./transcripts');
 const { normalizeCommand, AUTO_ROUTES } = require('./hooks');
 const { CommandPruner } = require('./pruner');
 
@@ -11,6 +11,10 @@ const MCP_NOTE = /^\[LeanToken: -(\d+)% tokens, no data dropped:/; // compact.js
 const LARGE_READ = 8000; // a whole-file read above this many characters should have been a section read
 const CTX_THRESHOLDS = [150000, 200000, 400000];
 const CTX_CAPS = [150000, 200000];
+const COST = { write: 1.25, read: 0.1, output: 5 }; // price relative to uncached input, as in ROADMAP.md
+const GUARD_DENY = /LeanToken: .* is (\d+) lines \(~([\d.]+)(k?) tokens/; // the read guard's deny reason (hooks.js)
+const MISS_MIN_CONTEXT = 30000;
+const inputEquivalent = u => u.input + u.cacheWrite * COST.write + u.cacheRead * COST.read + u.output * COST.output;
 
 /** What a tool call acted on, for the report: file, command or pattern (80 chars). */
 function callTarget(c) {
@@ -31,11 +35,29 @@ function directiveCurrent(cwd) {
 }
 
 /**
+ * Score one read-guard deny. The deny costs an extra API call (it must answer the agent) plus the outline it sends;
+ * it saves tokens only when the agent then reads a section or never reads the file again.
+ */
+function guardOutcome(g, s, c, lines, fileTokens) {
+  const next = s.calls.slice(s.calls.indexOf(c) + 1).find(x => x.name === 'Read' && x.input.file_path === c.input.file_path);
+  const held = n => COST.write + COST.read * n; // one write, then re-read by every later call
+  g.denied++;
+  g.fileTokens += fileTokens;
+  g.cost += (s.cacheReads[c.apiIndex] || 0) * COST.read + tok(c.output) * held(rereads(s, c));
+  if (!next) { g.none++; g.saved += fileTokens * held(rereads(s, c)); return; }
+  const { offset, limit } = next.input;
+  if (offset == null && limit == null) { g.whole++; return; }
+  if (Number(offset || 0) <= 1 && (limit || lines) / lines >= 0.7) { g.nearWhole++; return; }
+  g.range++;
+  g.saved += Math.max(0, fileTokens - tok(next.output)) * held(rereads(s, next));
+}
+
+/**
  * Audit Claude Code sessions for one project, from the transcripts Claude Code keeps.
  * Everything is measured from the transcripts; token counts use the pruner's ~3.8 chars/token estimate.
  */
 function audit(cwd = process.cwd(), options = {}) {
-  const files = options.files || listTranscripts(cwd, options.home).slice(0, options.sessions || 20);
+  const files = options.files || listTranscripts(cwd, options.home, options.since || 0).slice(0, options.sessions || 20);
   const route = new CommandPruner({ logDir: path.join(cwd, '.lean', 'logs') });
   const r = {
     sessions: 0, first: null, last: null, compactions: 0,
@@ -55,7 +77,11 @@ function audit(cwd = process.cwd(), options = {}) {
       start: 0 // median context of each session's first API call: instructions and tool listings
     },
     // Tool output weighted by re-reads: tokens × later API calls in the same compaction epoch
-    toolCost: { byTool: {}, top: [] }
+    toolCost: { byTool: {}, top: [] },
+    // Cache rewrites in the middle of a session (most of the context written again instead of read), by idle time before the call
+    cacheMiss: { calls: 0, written: 0, extra: 0, idle: { over60: 0, mid: 0, under5: 0 } },
+    // What the agent did after the read guard answered a whole-file read with an outline
+    guard: { denied: 0, fileTokens: 0, whole: 0, nearWhole: 0, range: 0, none: 0, cost: 0, saved: 0 }
   };
   const ctxSum = { total: 0, above: Object.fromEntries(CTX_THRESHOLDS.map(t => [t, 0])), capped: Object.fromEntries(CTX_CAPS.map(t => [t, 0])) };
   const sessionsCtx = [];
@@ -74,8 +100,18 @@ function audit(cwd = process.cwd(), options = {}) {
     let sRead = 0;
     let sMax = 0;
     if (s.contexts.length) starts.push(s.contexts[0]);
+    const epochFirst = new Set([0, ...s.epochStarts]); // first call of a session or after a compaction: the write is expected
     s.contexts.forEach((ctx, i) => {
       const cr = s.cacheReads[i];
+      const cw = s.cacheWrites[i];
+      if (!epochFirst.has(i) && ctx > MISS_MIN_CONTEXT && cw > ctx / 2) {
+        const m = r.cacheMiss;
+        const idle = (s.times[i] - s.times[i - 1]) / 60000;
+        m.calls++;
+        m.written += cw;
+        m.extra += cw * (COST.write - COST.read);
+        m.idle[idle > 60 ? 'over60' : idle >= 5 ? 'mid' : 'under5']++;
+      }
       r.context.calls++;
       ctxSum.total += ctx;
       r.context.cacheRead += cr;
@@ -92,6 +128,8 @@ function audit(cwd = process.cwd(), options = {}) {
       if (c.isError) r.errors++;
       const t = tok(c.output);
       const rr = rereads(s, c);
+      const deny = c.name === 'Read' ? GUARD_DENY.exec(c.output) : null;
+      if (deny) guardOutcome(r.guard, s, c, Number(deny[1]), Math.round(Number(deny[2]) * (deny[3] ? 1000 : 1)));
       const bt = r.toolCost.byTool[c.name] || (r.toolCost.byTool[c.name] = { calls: 0, tokens: 0, weighted: 0 });
       bt.calls++;
       bt.tokens += t;
@@ -164,6 +202,58 @@ function audit(cwd = process.cwd(), options = {}) {
 }
 
 const fmt = n => n.toLocaleString();
+/**
+ * One row per Claude Code project on this machine (the newest `sessions` sessions of each), for `lean audit --all`.
+ * Cost is input-equivalent tokens (see COST); rows are sorted by it.
+ */
+function auditAll(options = {}) {
+  const fs = require('fs');
+  const root = projectsRoot(options.home);
+  let names = [];
+  try { names = fs.readdirSync(root); } catch { /* no Claude Code data */ }
+  const rows = [];
+  for (const name of names) {
+    let files = [];
+    try {
+      const dir = path.join(root, name);
+      files = fs.readdirSync(dir).filter(n => n.endsWith('.jsonl')).map(n => path.join(dir, n))
+        .map(f => ({ f, t: fs.statSync(f).mtimeMs })).filter(x => x.t >= (options.since || 0)).sort((a, b) => b.t - a.t).slice(0, options.sessions || 20).map(x => x.f);
+    } catch { continue; }
+    const r = files.length ? audit(options.cwd || process.cwd(), { files }) : null;
+    if (!r || !r.sessions) continue;
+    rows.push({
+      project: name, sessions: r.sessions, calls: r.context.calls, cost: inputEquivalent(r.usage), startContext: r.context.start,
+      shareAbove200k: r.context.shareAbove[200000], shellTokens: r.shellTokens, prunedTokens: r.pruned.savedTokens,
+      readTokens: r.reads.tokens, cacheRewriteCost: r.cacheMiss.extra, guardDenied: r.guard.denied, guardWhole: r.guard.whole
+    });
+  }
+  rows.sort((a, b) => b.cost - a.cost);
+  const sum = k => rows.reduce((a, x) => a + x[k], 0);
+  const total = { sessions: sum('sessions'), calls: sum('calls'), cost: sum('cost'), shellTokens: sum('shellTokens'), prunedTokens: sum('prunedTokens'), readTokens: sum('readTokens'), cacheRewriteCost: sum('cacheRewriteCost'), guardDenied: sum('guardDenied'), guardWhole: sum('guardWhole') };
+  return { projects: rows, total };
+}
+
+function formatAll(a) {
+  if (!a.projects.length) return '⚡ LeanToken audit: no Claude Code sessions found (looked in ~/.claude/projects or $CLAUDE_CONFIG_DIR).';
+  const t = a.total;
+  const M = n => `${(n / 1e6).toFixed(1)}M`;
+  const lines = ['════════════════════════════════════════════════════════════',
+    `  LeanToken audit, all projects: ${a.projects.length} projects, ${fmt(t.sessions)} sessions, ${fmt(t.calls)} API calls`,
+    '════════════════════════════════════════════════════════════',
+    `  Cost is input-equivalent tokens (cache read ×${COST.read}, cache write ×${COST.write}, output ×${COST.output}): ${M(t.cost)} in total`,
+    '',
+    '  project'.padEnd(46) + 'sess'.padStart(5) + 'calls'.padStart(7) + 'cost'.padStart(9) + 'share'.padStart(7) + 'start'.padStart(7) + '>200k'.padStart(7) + 'shell'.padStart(8) + 'pruned'.padStart(8) + 'rewrite'.padStart(8)];
+  for (const x of a.projects) {
+    lines.push(`  ${x.project.slice(0, 42).padEnd(44)}${String(x.sessions).padStart(5)}${fmt(x.calls).padStart(7)}${M(x.cost).padStart(9)}${pct(x.cost, t.cost).padStart(7)}` +
+      `${`${Math.round(x.startContext / 1000)}k`.padStart(7)}${pct(x.shareAbove200k, 1).padStart(7)}${`${Math.round(x.shellTokens / 1000)}k`.padStart(8)}${fmt(x.prunedTokens).padStart(8)}${pct(x.cacheRewriteCost, x.cost).padStart(8)}`);
+  }
+  lines.push('', `  shell output ~${fmt(t.shellTokens)} tokens, pruned ~${fmt(t.prunedTokens)} saved (${pct(t.prunedTokens, t.shellTokens + t.prunedTokens)}); file reads ~${fmt(t.readTokens)} tokens`,
+    `  mid-session cache rewrites: ${pct(t.cacheRewriteCost, t.cost)} of cost | read guard: ${fmt(t.guardDenied)} denied, ${fmt(t.guardWhole)} followed by a whole-file read`,
+    '  start = median context at a session\'s first call; >200k = share of cache reads from calls above 200k context; rewrite = cache rewrite cost / project cost.',
+    '  Run `lean audit` inside a project for its full report.');
+  return lines.join('\n');
+}
+
 const pct = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(1)}%` : '0%');
 
 function format(r, cwd = process.cwd()) {
@@ -202,6 +292,23 @@ function format(r, cwd = process.cwd()) {
       for (const t of r.toolCost.top) L(`      ~${fmt(t.weighted).padStart(11)} = ~${fmt(t.tokens)} tok × ${t.rereads} re-reads  ${t.tool}  ${t.what}`);
     }
     L('');
+    // Cost mix and cache rewrites: measured with the price ratios of COST (input-equivalent tokens)
+    const u = r.usage;
+    const eq = inputEquivalent(u);
+    L(`  Cost mix (input-equivalent tokens: cache read ×${COST.read}, cache write ×${COST.write}, output ×${COST.output})`);
+    L(`    cache read ${p(u.cacheRead * COST.read / eq)} | cache write ${p(u.cacheWrite * COST.write / eq)} | output ${p(u.output * COST.output / eq)} | uncached input ${p(u.input / eq)}`);
+    const m = r.cacheMiss;
+    L(`    mid-session cache rewrites: ${fmt(m.calls)} calls wrote ${fmt(m.written)} tokens again; extra cost vs reading ${p(m.extra / eq)} of the total`);
+    L(`      idle before the call: over 60 min ${m.idle.over60} | 5-60 min ${m.idle.mid} | under 5 min ${m.idle.under5}`);
+    L('');
+  }
+  const g = r.guard;
+  if (g.denied) {
+    L('  Read guard (whole-file reads answered with an outline)');
+    L(`    denied ${g.denied} reads of ~${fmt(g.fileTokens)} file tokens; the agent then read: whole file ${g.whole} | range covering 70%+ of it ${g.nearWhole} | smaller range ${g.range} | not again ${g.none}`);
+    const net = g.saved - g.cost;
+    L(`    net effect: ${net >= 0 ? '+' : '-'}${fmt(Math.round(Math.abs(net)))} input-equivalent tokens (saved ${fmt(Math.round(g.saved))}, cost ${fmt(Math.round(g.cost))}: each deny is one extra API call plus the outline)`);
+    L('');
   }
   if (r.mcp.calls) {
     L('  MCP tool output (large JSON is compacted without dropping data)');
@@ -227,14 +334,6 @@ function format(r, cwd = process.cwd()) {
   L('');
   L('  Next steps');
   const tips = [];
-  if (cx.calls && cx.shareAbove[200000] > 0.3) {
-    // A cap close to the starting context makes Claude Code compact over and over ("autocompact is thrashing")
-    const cap = cx.start <= 100000 ? `, or opt in to \`lean init --global --context-cap=200000\` (sets CLAUDE_CODE_AUTO_COMPACT_WINDOW): measured upper bound ${p(cx.capSavings[200000])} fewer cache-read tokens` : '';
-    tips.push(`${p(cx.shareAbove[200000])} of cache reads came from calls with context over 200k. Use \`/clear\` between unrelated tasks${cap}.`);
-  }
-  if (cx.start > 50000) {
-    tips.push(`Sessions start at ${k(cx.start)} tokens: check \`/context\` and disable plugins, MCP servers and connectors you do not use. This also shortens chat start-up.`);
-  }
   if (r.reads.wholeLarge) {
     tips.push(directiveCurrent(cwd)
       ? 'Large whole-file reads: the current directive (outline first, read one range) is installed; sessions before it still count. Re-run `lean audit` after a few new sessions.'
@@ -250,4 +349,4 @@ function format(r, cwd = process.cwd()) {
   return lines.join('\n');
 }
 
-module.exports = { audit, format };
+module.exports = { audit, format, auditAll, formatAll };

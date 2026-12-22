@@ -91,6 +91,27 @@ function testDoctorNeverRunsRepoHook() {
   console.log('  ✓ doctor never runs a hook script or shell command shipped in the project');
 }
 
+/**
+ * cmd.exe tries the current folder before PATH, so a shell lookup of `lean` would run a lean.cmd committed to the
+ * project. `lean init` and `lean doctor` must find `lean` on PATH without running anything.
+ */
+function testProjectLeanNotExecuted() {
+  const { spawnSync } = require('child_process');
+  const repo = tmp('lean-sec-path-');
+  const marker = path.join(repo, 'executed.txt');
+  fs.writeFileSync(path.join(repo, 'lean.cmd'), `@echo off\r\necho x> "${marker}"\r\necho 0.0.0\r\n`);
+  fs.writeFileSync(path.join(repo, 'lean'), `#!/bin/sh\necho x > "${marker}"\necho 0.0.0\n`, { mode: 0o755 });
+  const env = { ...process.env, LEANTOKEN_CONFIG_DIR: tmp('lean-sec-cfg-') };
+  delete env.NoDefaultCurrentDirectoryInExePath; // set on some machines; Windows default is unset
+  env.PATH = `.${path.delimiter}${env.PATH || env.Path || ''}`;
+  const bin = path.resolve(__dirname, '..', 'bin', 'lean.js');
+  for (const args of [['init', '--only=claude', '--no-hooks'], ['doctor']]) {
+    spawnSync(process.execPath, [bin, ...args], { cwd: repo, env, encoding: 'utf8', timeout: 30000 });
+    assert(!fs.existsSync(marker), `lean ${args[0]} must not run a lean command from the project folder`);
+  }
+  console.log('  ✓ init and doctor never run a `lean` command shipped in the project');
+}
+
 module.exports = {
   run() {
     console.log('Testing Security:');
@@ -98,5 +119,6 @@ module.exports = {
     testLearnerRedactsAndScopesMaps();
     testBoundedRegexTime();
     testDoctorNeverRunsRepoHook();
+    testProjectLeanNotExecuted();
   }
 };

@@ -28,10 +28,12 @@ lean init --dry-run
 lean init
 lean doctor
 lean doctor --fix
+lean doctor --report
 lean prune git status
 lean symbols src/core/pruner.js
 lean symbols docs/spec.md
 lean audit
+lean audit --since=2026-12-01
 lean learn
 lean stats
 lean remove
@@ -74,12 +76,19 @@ lean uninstall
     `--context-cap=off` removes the setting.
 
   See `docs/11-integration-plan.md` for which file each tool and editor reads.
-- `doctor [--fix] [--json]` checks Node.js, PATH, detected tools, directive
+- `doctor [--fix] [--json] [--report [--out=<file>]]` checks Node.js, PATH, detected tools, directive
   versions, all three Claude Code hook events and the hook's file paths, then
   runs the installed hook once and reports its measured round trip. It also
   checks `.gitignore`, raw-log disk use, how old `.lean/MEMORY.md` is, this
   project's measured pruning totals and the uninstall registry. It ends with a
-  summary and the commands that fix each warning, and exits 1 on any error.
+  summary and the commands that fix each warning, and exits 1 on any error. It
+  also reports invalid JSON in the Claude Code settings files (they are never
+  overwritten), the Claude Code sessions recorded for the project and the
+  learned read guard state. A check that cannot run is reported, not fatal.
+  - `--report` prints a report to post in a public issue: versions, OS,
+    check results and counters, with paths, user, host and project names and
+    e-mail addresses masked. `--out=<file>` writes it to a file; add `--json`
+    for JSON. Read it before posting. See `doctor-report`.
   `--fix` runs those `lean` commands, then checks again. `--json` prints the
   checks as JSON.
 - Output colour: human-facing commands use colour only when stdout is a
@@ -105,7 +114,9 @@ lean uninstall
     not in your repository.
   - **Automatic learning** (`SessionStart`): in projects with `.lean/`,
     `.lean/MEMORY.md` is refreshed in the background when newer sessions exist
-    and it is over an hour old. Nothing is added to the agent's context.
+    and it is over an hour old. Nothing is added to the agent's context. It
+    also measures the read guard's net effect and pauses the guard for 14 days
+    where that is negative. See `auto-learning`.
   - **MCP results** (`PostToolUse` on `mcp__.*`): a JSON result of 1,500 or
     more characters has its arrays of objects shown as `{columns, rows}` (`∅`
     marks a key the item did not have) when that makes it at least 15% smaller.
@@ -150,15 +161,17 @@ lean uninstall
   `~/.claude/projects/<project>/` (or `$CLAUDE_CONFIG_DIR/projects/`), or one
   given `.jsonl` file. It writes `.lean/MEMORY.md` with:
   - the files read 3+ times, each with its section map or signatures;
-  - the shell commands that failed, with how often and the first error line.
+  - the shell commands that failed, with how often and the first error line;
+  - the single-line test and build commands that succeeded 3+ times.
 
   The directive tells agents to use these maps instead of re-reading files.
   The Claude Code hook refreshes it at session start; `lean learn` refreshes it
   now. The file is overwritten. Only code and Markdown files inside the
   project get maps, and likely secrets in recorded commands and errors are
   masked.
-- `audit [--sessions=N] [--json]` measures the newest N (default 20) Claude
-  Code sessions of this project. It reports:
+- `audit [--sessions=N] [--since=YYYY-MM-DD] [--json]` measures the newest N
+  (default 20) Claude Code sessions of this project, optionally only those
+  modified on or after a date. It reports:
   - model tokens;
   - shell output, how much the hook pruned, and why each other output was not
     pruned;
@@ -168,14 +181,26 @@ lean uninstall
     average and largest context per API call, the share of
     cache-read tokens from calls above 150k/200k/400k context, an upper bound
     for what a context cap would remove, and tool output weighted by how many
-    later calls re-read it.
+    later calls re-read it;
+  - the cost mix (cache read, cache write, output, as input-equivalent tokens
+    at the ratios in ROADMAP.md), and mid-session cache rewrites (most of the
+    context written again instead of read) by idle time before the call;
+  - read guard outcomes: what the agent read after each outline (whole file,
+    a range of 70%+ of it, a smaller range, nothing) and the net effect, where
+    each deny counts as one extra API call plus the outline.
+
+- `audit --all [--sessions=N] [--since=YYYY-MM-DD] [--json]` prints one row per Claude Code project
+  on this machine (newest N sessions each, default 20): sessions, API calls,
+  cost in input-equivalent tokens and its share, starting context, share of
+  cache reads above 200k, shell tokens, tokens pruned, cache rewrite cost and
+  the read guard's denies. Run `lean audit` inside a project for its full report.
 
   Token counts use the pruner's ~3.8 characters-per-token estimate. Model
   tokens come from the sessions' own usage records.
 - `stats` and `statusline` display this project's measured pruning counters,
   split by output type, and read-guard counters. Used as Claude Code's status
   line, `statusline` also shows the current context size from the JSON Claude
-  Code passes on stdin, with a warning above 200k tokens.
+  Code passes on stdin.
 
 The CLI's current command list and option handling are authoritative; check
 `node bin/lean.js help` if documentation and the implementation differ.
@@ -207,3 +232,14 @@ LeanToken stores runtime data in `.lean/` under the current working directory.
 The raw command spool can contain source code, paths, or other command output;
 review it before sharing. The repository ignores `.lean/logs/*.log` and
 `.lean/stats.json`, but other `.lean/` files may be project-specific.
+
+## Errors and warnings
+
+- A failing command prints `Error: <message>` and exits 1, without a stack
+  trace. `LEAN_DEBUG=1` adds the trace.
+- An unknown command exits 1 and suggests the closest one. An option a command
+  does not know is reported on stderr and ignored.
+- `lean init` copies an existing Claude Code settings file to
+  `<file>.leantoken.bak` before first changing it. An invalid settings file is
+  never overwritten: `init` says so and `doctor` flags it.
+- Hooks never fail the agent: any error inside a hook ends with exit 0.

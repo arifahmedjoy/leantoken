@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please run `lean doctor` first: it often names the problem and its fix.
+        Thanks for reporting. Please run `lean doctor` first: it often names the problem and its fix. Then run `lean doctor --report` and paste its output below: it has no paths, user or project names or e-mail addresses.
         Security issues: do not file them here. Use [private vulnerability reporting](https://github.com/arifahmedjoy/leantoken/security/advisories/new).
   - type: textarea
     id: description

@@ -2,7 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { CognitiveShaper, HOSTS, DIRECTIVE_VERSION } = require('./rules');
+const { CognitiveShaper, HOSTS, DIRECTIVE_VERSION, findOnPath } = require('./rules');
 
 const PKG = require('../../package.json');
 const LEAN_JS = path.resolve(__dirname, '..', '..', 'bin', 'lean.js');
@@ -116,14 +116,15 @@ function doctor(cwd = process.cwd()) {
   const add = level => text => checks.push({ section, level, text, fix: (/\(run: ([^),]+)/.exec(text) || [])[1] || null });
   const ok = { push: add('ok') }, warn = { push: add('warn') }, bad = { push: add('bad') };
 
+  try {
   section = 'Environment';
   const major = Number(process.versions.node.split('.')[0]);
   (major >= 18 ? ok : bad).push(`Node.js ${process.versions.node} (needs 18+)`);
   ok.push(`LeanToken ${PKG.version} (${installKind()}: ${path.dirname(path.dirname(LEAN_JS))})`);
   if (installKind() === 'npx') warn.push(`Running via npx: install globally for a lasting hook (run: npm i -g ${PKG.name})`);
 
-  const which = spawnSync(process.platform === 'win32' ? 'where lean' : 'command -v lean', { shell: true, encoding: 'utf8' });
-  if (which.status === 0) ok.push(`\`lean\` on PATH: ${which.stdout.trim().split(/\r?\n/)[0]}`);
+  const onPath = findOnPath('lean');
+  if (onPath) ok.push(`\`lean\` on PATH: ${onPath}`);
   else warn.push('`lean` is not on PATH: tools told to run `lean prune` will fail');
 
   section = 'AI tools and directives';
@@ -152,6 +153,12 @@ function doctor(cwd = process.cwd()) {
     };
     const localFile = path.join(cwd, '.claude', 'settings.local.json');
     const globalFile = path.join(home, '.claude', 'settings.json');
+    for (const f of [localFile, globalFile]) {
+      if (!fs.existsSync(f)) continue;
+      try { JSON.parse(fs.readFileSync(f, 'utf8') || '{}'); } catch (e) {
+        bad.push(`${f === localFile ? '.claude/settings.local.json' : '~/.claude/settings.json'} is not valid JSON (${e.message.split('\n')[0]}): Claude Code ignores it and LeanToken will not change it until you fix it`);
+      }
+    }
     const local = readHooks(localFile);
     const user = readHooks(globalFile);
     if (local.length && user.length) warn.push('Claude Code hook is installed both user-wide and in this project, so outputs are pruned twice (run: lean init, which removes the project copy)');
@@ -199,12 +206,31 @@ function doctor(cwd = process.cwd()) {
   if (fs.existsSync(memory)) ok.push(`.lean/MEMORY.md: updated ${ago(Date.now() - fs.statSync(memory).mtimeMs)}`);
   else if (detected.claude && fs.existsSync(path.join(cwd, '.lean'))) warn.push('.lean/MEMORY.md missing: no file map for the agent yet (run: lean learn)');
 
+  const { listTranscripts } = require('./transcripts');
+  if (detected.claude) {
+    const n = listTranscripts(cwd).length;
+    if (n) ok.push(`${n} Claude Code session(s) recorded for this project: \`lean audit\` and \`lean learn\` can measure them`);
+    else warn.push('No Claude Code sessions recorded for this project yet: `lean audit` and `lean learn` have nothing to measure');
+  }
+  const guard = require('./hooks').loadLearned(cwd).guard;
+  if (guard) {
+    if (guard.paused && Date.now() < guard.until) ok.push(`Read guard: paused until ${new Date(guard.until).toISOString().slice(0, 10)}, learned from ${guard.denied} denies that cost more than they saved (re-measured after that)`);
+    else ok.push(`Read guard: active${guard.denied ? ` (${guard.denied} denies measured)` : ''}`);
+  }
+
   const { Telemetry } = require('./telemetry');
   const t = Telemetry.load(cwd);
   if (t.totalPrunes) ok.push(`Measured so far: ${t.savedTokens.toLocaleString()} tokens saved in ${t.totalPrunes.toLocaleString()} prunes (-${Math.round((t.savedTokens / t.rawTokens) * 100)}%)${t.readGuard.guards ? `, ${t.readGuard.guards} read guards` : ''}`);
 
   const initialized = Object.keys(detected).some(key => directiveState(path.join(cwd, HOSTS[key].repo)) !== null);
   if (initialized && !loadProjects().includes(path.resolve(cwd))) warn.push('Not in the uninstall registry, so `lean uninstall` would skip it (run: lean init)');
+
+  } catch (e) {
+    // One failing check must not hide the others: report it and carry on with what was collected
+    section = 'Internal';
+    bad.push(`A check could not run: ${e && e.code ? `${e.code} ` : ''}${e && e.message ? e.message.split('\n')[0] : e} (run with LEAN_DEBUG=1 for details)`);
+    if (process.env.LEAN_DEBUG) console.error(e && e.stack);
+  }
 
   const order = { ok: 0, warn: 1, bad: 2 };
   const mark = { ok: '✓', warn: '!', bad: '✗' };
@@ -225,4 +251,4 @@ function doctor(cwd = process.cwd()) {
   };
 }
 
-module.exports = { configDir, loadProjects, trackProject, untrackProject, uninstall, doctor, installKind };
+module.exports = { configDir, loadProjects, trackProject, untrackProject, uninstall, doctor, installKind, smokeTestHook };

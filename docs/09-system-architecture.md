@@ -75,6 +75,7 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 - Ingestion: Claude Code session files, `~/.claude/projects/<slug>/*.jsonl`, where the slug is the project path with non-alphanumerics replaced by `-`, matched case-insensitively. Parsing lives in `src/core/transcripts.js`. A single `.jsonl` path can also be given.
 - Frequency: automatic at Claude Code session start (background, at most hourly, see the session-start hook) or manual `lean learn`; never inside an agent turn.
 - Outputs: `.lean/MEMORY.md` with files read 3+ times (each with its section map or signatures) and repeatedly failing commands. Directive v0.3 points agents at it.
+- Measured decisions: `learnGuard` runs `audit()`'s read-guard outcomes over the 30 newest sessions and `guardPolicy` writes the result to `.lean/learned.json` (`guard`); `claudePreToolUse` returns no outline while a pause (14 days, then measured again) is in force. "Commands that worked" are single-line test/build commands that succeeded 3+ times.
 - Safety: only code and Markdown files inside the project get maps. Commands and error lines are passed through `redact()` (tokens, passwords, URL credentials, known key formats) and quoted as code.
 
 ### Subsystem 5: Zero-MCP Symbol Indexer (`src/core/symbol_indexer.js`)
@@ -85,6 +86,9 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 - Code: every symbol gets `L<start>-<end>`, from one shared pass (`withLineRanges`) that runs each language's extractor per line. A range ends before the next symbol at the same or shallower source indentation. Top-level symbols also show their size.
 - `outlineForGuard(file, maxTokens)`: a single read, then truncated by dropping the deepest level first, then the tail (`… N more`). Linear in the number of symbols, so a hook can call it on untrusted files.
 
+### Subsystem 5b: Public Doctor Report (`src/core/report.js`)
+- `lean doctor --report` builds Markdown or JSON from `doctor()` results and the project's counters. `makeSanitizer` masks the project path, home, temp folder, host and user names (either path separator, any case), then e-mail addresses, other absolute paths and token-like strings. Transcripts, logs and file contents are never read.
+
 ### Writes to disk (security)
 - `.lean/` writes (logs, stats, learned state, MEMORY.md) are refused when `.lean` or `.lean/logs` is a symlink or junction (`safeDir` in `telemetry.js`), so a cloned repository cannot redirect writes or log deletions. Claude settings files are written through a temp file and rename.
 - The read guard only acts on files inside the project and returns an outline without file lines.
@@ -94,6 +98,7 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 ### Subsystem 6: Session Audit (`src/core/audit.js`)
 - `lean audit` reads the same session files as the learner. It reports model token usage, shell output pruned and not pruned (by reason, using the hook's own `normalizeCommand` and routes), file reads, identical re-reads, large whole-file reads and the most-read files.
 - Context: per-API-call context size (input + cache write + cache read), the share of cache reads from calls above 150k/200k/400k, an upper bound for capping the context, and tool output weighted by re-reads. A tool result is re-read by every later API call until the next compaction. `transcripts.readSession` records `contexts`, `cacheReads`, `epochStarts` and each call's `apiIndex`/`epoch`.
+- `--since=YYYY-MM-DD` filters sessions by modification time (`listTranscripts`), for one project and for `--all`.
 - It is the source of every savings figure in the README and roadmap.
 
 ---

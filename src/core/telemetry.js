@@ -138,8 +138,7 @@ class Telemetry {
         ctx = Math.round((cw.used_percentage / 100) * cw.context_window_size);
       }
       if (ctx == null) return base;
-      const over = ctx > 200000 || p.exceeds_200k_tokens === true;
-      return `ctx ${Math.round(ctx / 1000)}k${over ? ' ⚠ /compact or /clear' : ''} | ${base}`;
+      return `ctx ${Math.round(ctx / 1000)}k | ${base}`;
     } catch {
       return base;
     }

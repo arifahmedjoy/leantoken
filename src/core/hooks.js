@@ -204,6 +204,10 @@ function claudePreToolUse(payload, options = {}) {
     const st = fs.statSync(abs);
     if (!st.isFile() || st.size < GUARD_MIN_BYTES || st.size > GUARD_MAX_BYTES) return null;
 
+    // `lean learn` pauses the guard where it measured a net cost (see learner.js guardPolicy); it expires, then is re-measured
+    const paused = loadLearned(cwd).guard;
+    if (paused && paused.paused && (options.now || Date.now()) < paused.until) return null;
+
     const key = path.relative(cwd, abs).split(path.sep).join('/');
     const statePath = options.statePath || guardPath(cwd);
     let saved = {};
@@ -282,4 +286,4 @@ function claudeSessionStart(payload, options = {}) {
   }
 }
 
-module.exports = { claudePostToolUse, claudePreToolUse, claudeSessionStart, normalizeCommand, AUTO_ROUTES, RAW_READS_TO_BACK_OFF, RETRIES_TO_BACK_OFF, GUARD_MIN_BYTES };
+module.exports = { claudePostToolUse, claudePreToolUse, claudeSessionStart, normalizeCommand, loadLearned, saveLearned, AUTO_ROUTES, RAW_READS_TO_BACK_OFF, RETRIES_TO_BACK_OFF, GUARD_MIN_BYTES };

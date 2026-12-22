@@ -8,6 +8,11 @@ const MAP_LINES = 25;     // outline lines kept per hot file in MEMORY.md
 const MAP_MIN_LINES = 150; // smaller files are cheap to read whole: no map
 const MAX_HOT = 10;
 const MIN_FAILS = 2;      // a command must fail this often to be worth remembering
+const GUARD_SESSIONS = 30;   // newest sessions whose read-guard outcomes are measured
+const GUARD_MIN_DENIES = 6;  // fewer denies are too few to judge
+const GUARD_PAUSE_MS = 14 * 24 * 3600e3; // a paused guard is measured again after this long
+const WORKED_MIN = 3;        // a build/test command that succeeded this often is listed
+const WORKED_CMD = /\b(test|tests|build|lint|typecheck|tsc|pytest|vitest|jest|phpunit|cargo|make|composer|rspec|mvn|gradle)\b/i;
 
 /**
  * SessionLearner: out-of-band transcript miner. Reads Claude Code's own session files
@@ -27,6 +32,18 @@ function redact(text) {
     .replace(/(\s-p)(?!\s)\S+/g, '$1[REDACTED]')
     .replace(/:\/\/([^:\/\s@]+):[^@\s]+@/g, '://$1:[REDACTED]@')
     .replace(/\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g, '[REDACTED]');
+}
+
+/**
+ * Decide the read guard's state from measured outcomes (audit().guard): each deny costs an extra API call plus the
+ * outline and pays back only when the agent then reads a section. Where the measured net is negative the guard is
+ * paused for GUARD_PAUSE_MS, then measured again. Returns { paused, until, denied, net }.
+ */
+function guardPolicy(g, prev = {}, now = Date.now()) {
+  const net = Math.round(g.saved - g.cost);
+  if (g.denied >= GUARD_MIN_DENIES && net < 0) return { paused: true, until: prev.paused && now < prev.until ? prev.until : now + GUARD_PAUSE_MS, denied: g.denied, net };
+  if (prev.paused && now < prev.until) return { ...prev }; // measured outcomes of a paused guard are old: keep the pause until it expires
+  return { paused: false, until: 0, denied: g.denied, net };
 }
 
 /** Text placed inside an inline code span: a backtick would end the span early. */
@@ -55,6 +72,7 @@ class SessionLearner {
 
     const reads = {};
     const errors = {};
+    const worked = {};
     for (const f of files) {
       const s = readSession(f);
       const calls = s.calls.length ? s.calls : this.legacyCalls(f);
@@ -62,6 +80,10 @@ class SessionLearner {
         for (const r of fileReads(c)) {
           const key = normalizeFile(r.file, this.cwd);
           reads[key] = (reads[key] || 0) + 1;
+        }
+        if (!c.isError && c.output && (c.name === 'Bash' || c.name === 'PowerShell')) {
+          const cmd = redact(c.input.command || '').trim();
+          if (cmd.length <= 100 && !/[\n]|&&|;|\||\[REDACTED\]/.test(cmd) && WORKED_CMD.test(cmd)) worked[cmd] = (worked[cmd] || 0) + 1;
         }
         if (c.isError && (c.name === 'Bash' || c.name === 'PowerShell')) {
           const cmd = redact((c.input.command || '').split('\n')[0]).slice(0, 100);
@@ -75,7 +97,28 @@ class SessionLearner {
       .filter(e => e.count >= MIN_FAILS)
       .sort((a, b) => b.count - a.count)
       .map(e => ({ cmd: e.cmd, code: `${e.count}×`, error: redact(e.error).slice(0, 150) }));
-    return this.updateMemory(reads, commandErrors, files.length);
+    const commandsThatWorked = Object.entries(worked).filter(([, n]) => n >= WORKED_MIN).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const res = this.updateMemory(reads, commandErrors, files.length, commandsThatWorked);
+    if (res.success) res.message += this.learnGuard(transcriptPath ? [transcriptPath] : listTranscripts(this.cwd, this.home).slice(0, GUARD_SESSIONS));
+    return res;
+  }
+
+  /** Measure the read guard on these sessions and store its state in .lean/learned.json. Returns a message line ('' when nothing to say). */
+  learnGuard(files) {
+    try {
+      const { audit } = require('./audit');
+      const { loadLearned, saveLearned } = require('./hooks');
+      const g = audit(this.cwd, { files }).guard;
+      const data = loadLearned(this.cwd);
+      const policy = guardPolicy(g, data.guard);
+      data.guard = { ...policy, at: Date.now() };
+      saveLearned(this.cwd, data);
+      this.guard = policy;
+      if (!g.denied && !policy.paused) return '';
+      return `\n  ✓ Read guard: ${policy.paused ? `paused until ${new Date(policy.until).toISOString().slice(0, 10)}` : 'active'} (${g.denied} denies measured, net ${policy.net >= 0 ? '+' : '-'}${Math.abs(policy.net).toLocaleString()} input-equivalent tokens)`;
+    } catch {
+      return '';
+    }
   }
 
   /** Older generic format: one JSON object per line with tool/name and args. */
@@ -119,7 +162,7 @@ class SessionLearner {
     }
   }
 
-  updateMemory(fileReads, commandErrors, sessions = 1) {
+  updateMemory(fileReads, commandErrors, sessions = 1, commandsThatWorked = []) {
     const hotFiles = Object.entries(fileReads)
       .filter(([_, count]) => count >= HOT_READS)
       .sort((a, b) => b[1] - a[1])
@@ -146,6 +189,11 @@ class SessionLearner {
       md += `- No shell command failed ${MIN_FAILS}+ times.\n`;
     }
 
+    if (commandsThatWorked.length) {
+      md += `\n## 3. Commands that worked (use these instead of guessing)\n`;
+      for (const [cmd, n] of commandsThatWorked) md += `- \`${tick(cmd)}\` (succeeded ${n}×)\n`;
+    }
+
     try {
       if (!require('./telemetry').safeDir(path.dirname(this.memoryPath), this.cwd)) throw new Error('.lean is a link');
       fs.mkdirSync(path.dirname(this.memoryPath), { recursive: true });
@@ -163,4 +211,4 @@ class SessionLearner {
   }
 }
 
-module.exports = { SessionLearner, redact };
+module.exports = { SessionLearner, redact, guardPolicy };

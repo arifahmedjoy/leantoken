@@ -8,7 +8,7 @@
     "groups": [
       {
         "group": "Getting Started",
-        "pages": ["index", "usage"]
+        "pages": ["index", "usage", "doctor-report", "auto-learning"]
       },
       {
         "group": "Architecture",
@@ -34,7 +34,8 @@
         "pages": [
           "10-growth-and-support-plan",
           "11-integration-plan",
-          "12-vscode-extension-plan"
+          "12-vscode-extension-plan",
+          "15-measured-efficiency-audit-2026-12-22"
         ]
       }
     ]

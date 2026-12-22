@@ -216,11 +216,82 @@ function testContextAndRereads() {
     assert.strictEqual(r.toolCost.top[0].rereads, 2);
     const out = format(r, project);
     assert(out.indexOf('Context (the largest cost') < out.indexOf('Shell output'), 'context section before shell output');
-    assert(/upper bound/.test(out) && out.includes('--context-cap=200000') && out.includes('/clear'), 'tip over 30% above 200k');
+    assert(/upper bound/.test(out) && out.includes('Cost mix'), 'measured context data and cost mix are reported');
+    assert(!/--context-cap|\/clear|disable plugins|MCP servers and connectors/.test(out), 'the report does not advise capping or trimming context');
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
   }
   console.log('  ✓ audit: context sizes, cache-read share above thresholds, cap upper bound, re-read weighting');
+}
+
+function testCacheRewritesAndGuardOutcomes() {
+  const { audit, format } = require('../src/core/audit');
+  const project = tmp('lean-cm-');
+  const config = tmp('lean-cmc-');
+  const dir = path.join(config, 'projects', path.resolve(project).replace(/[^a-zA-Z0-9]/g, '-'));
+  fs.mkdirSync(dir, { recursive: true });
+  const use = (id, input) => ({ type: 'tool_use', id, name: 'Read', input });
+  const asst = (id, time, cw, cr, content = []) => JSON.stringify({ type: 'assistant', timestamp: time, message: { id, usage: { input_tokens: 0, cache_creation_input_tokens: cw, cache_read_input_tokens: cr, output_tokens: 10 }, content } });
+  const result = (id, text) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: text, is_error: true }] } });
+  const deny = f => `LeanToken: ${f} is 400 lines (~5.0k tokens). Read only the range you need.`;
+  fs.writeFileSync(path.join(dir, 's1.jsonl'), [
+    asst('m1', '2026-01-01T10:00:00Z', 100000, 0, [use('t1', { file_path: 'a.js' })]), // first call: writing the context is expected
+    result('t1', deny('a.js')),
+    asst('m2', '2026-01-01T10:01:00Z', 1000, 100000, [use('t2', { file_path: 'a.js', offset: 100, limit: 50 })]), // a range: the guard worked
+    result('t2', 'x'.repeat(380)),
+    asst('m3', '2026-01-01T10:02:00Z', 500, 101000, [use('t3', { file_path: 'b.js' })]),
+    result('t3', deny('b.js')),
+    asst('m4', '2026-01-01T10:03:00Z', 500, 101500, [use('t4', { file_path: 'b.js' })]), // whole file anyway
+    result('t4', 'y'.repeat(100)),
+    asst('m5', '2026-01-01T12:30:00Z', 90000, 12000) // 2.5 h later: most of the context written again
+  ].join('\n'));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    const r = audit(project);
+    assert.strictEqual(r.cacheMiss.calls, 1, 'only the call after the idle gap, not the first call');
+    assert.strictEqual(r.cacheMiss.written, 90000);
+    assert.strictEqual(r.cacheMiss.idle.over60, 1);
+    assert.strictEqual(Math.round(r.cacheMiss.extra), 103500, '90k × (1.25 write - 0.1 read)');
+    const g = r.guard;
+    assert.deepStrictEqual([g.denied, g.whole, g.range, g.nearWhole, g.none], [2, 1, 1, 0, 0]);
+    assert.strictEqual(g.fileTokens, 10000);
+    assert(g.saved > 0 && g.cost > 0, 'a range read saves, every deny costs');
+    const out = format(r, project);
+    assert(/mid-session cache rewrites: 1 calls/.test(out) && /over 60 min 1/.test(out) && /denied 2 reads/.test(out) && /whole file 1 \| range covering 70%\+ of it 0 \| smaller range 1/.test(out), out);
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
+  }
+  console.log('  ✓ audit: mid-session cache rewrites by idle time, read guard outcomes and net cost');
+}
+
+function testAuditAllProjects() {
+  const { auditAll, formatAll } = require('../src/core/audit');
+  const config = tmp('lean-all-');
+  const session = (name, cr, calls) => {
+    const dir = path.join(config, 'projects', name);
+    fs.mkdirSync(dir, { recursive: true });
+    const rows = Array.from({ length: calls }, (_, i) => JSON.stringify({ type: 'assistant', timestamp: '2026-01-01T10:00:00Z', message: { id: `${name}${i}`, usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: cr, output_tokens: 0 }, content: [] } }));
+    fs.writeFileSync(path.join(dir, 's.jsonl'), rows.join('\n'));
+  };
+  session('small-project', 1000, 2);
+  session('big-project', 100000, 3);
+  fs.mkdirSync(path.join(config, 'projects', 'empty-project'), { recursive: true });
+  const all = auditAll({ home: config, cwd: config, sessions: 5 });
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = config;
+  try {
+    const viaEnv = auditAll({ cwd: config });
+    assert.deepStrictEqual(viaEnv.projects.map(x => x.project), ['big-project', 'small-project'], 'sorted by cost; folders without sessions left out');
+    assert.strictEqual(viaEnv.projects[0].calls, 3);
+    assert.strictEqual(Math.round(viaEnv.projects[0].cost), 30000, '3 calls × 100k cache read × 0.1');
+    assert.strictEqual(viaEnv.total.calls, 5);
+    assert(/2 projects, 2 sessions, 5 API calls/.test(formatAll(viaEnv)) && formatAll(viaEnv).indexOf('big-project') < formatAll(viaEnv).indexOf('small-project'));
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved;
+  }
+  assert(Array.isArray(all.projects), 'options.home is accepted');
+  console.log('  ✓ audit --all: one row per project, cost-sorted, totals');
 }
 
 function testStatuslineAndGuard() {
@@ -235,14 +306,14 @@ function testStatuslineAndGuard() {
   assert(/Read guard[^\n]*2/.test(Telemetry.getStats(project).formatted) && Telemetry.getStats(project).formatted.includes('6,000'));
 
   const big = Telemetry.statusline({ cwd: project, context_window: { current_usage: { input_tokens: 4000, cache_creation_input_tokens: 10000, cache_read_input_tokens: 200000, output_tokens: 50 } } });
-  assert(big.startsWith('ctx 214k ⚠ /compact or /clear') && big.includes('80 tokens saved'), big);
+  assert(big.startsWith('ctx 214k | ') && big.includes('80 tokens saved') && !big.includes('⚠'), big);
   const small = Telemetry.statusline(JSON.stringify({ workspace: { project_dir: project }, context_window: { used_percentage: 10, context_window_size: 200000 } }));
   assert(small.startsWith('ctx 20k |') && !small.includes('⚠'), small);
   const plain = Telemetry.getStats(process.cwd()).statusline;
   assert.strictEqual(Telemetry.statusline(''), plain, 'empty payload falls back');
   assert.strictEqual(Telemetry.statusline('{not json'), plain, 'bad JSON falls back');
   assert.strictEqual(Telemetry.statusline({ cwd: project }), Telemetry.getStats(project).statusline, 'no context_window: counters only');
-  console.log('  ✓ statusline: context tokens with a >200k warning; read guard counters measured');
+  console.log('  ✓ statusline: context tokens (no advice); read guard counters measured');
 }
 
 module.exports = {
@@ -254,6 +325,8 @@ module.exports = {
     testAuditAndLearn();
     testAuditMcp();
     testContextAndRereads();
+    testCacheRewritesAndGuardOutcomes();
+    testAuditAllProjects();
     testStatuslineAndGuard();
     testUserWideHookNotDuplicated();
     testHelpNeverRunsCommand();

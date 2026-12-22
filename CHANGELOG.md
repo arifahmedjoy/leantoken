@@ -7,18 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
 ### Added
-- `lean audit` reports the context at each session's first API call (median): instructions and tool, plugin and MCP listings, before any work. Above 50k it suggests disabling what is unused.
+- `lean doctor --report [--json] [--out=<file>]` prints (or writes) a report that is safe to post in a public issue: LeanToken version and install kind, OS, Node.js, the check results and the measured counters. Project, user and host names, paths and e-mail addresses are masked (`<project>`, `<user>`, `<host>`, `<path>`, `<email>`), long token-like strings are removed, and nothing is read from session transcripts. The bug report template asks for it. See `docs/doctor-report.md`.
+- Auto-learning, measured: `lean learn` (and the session-start refresh) now pauses the read guard for 14 days in a project where its measured net effect is negative (6+ denies, extra API call counted), then measures again; `.lean/MEMORY.md` gains "Commands that worked" (single-line test and build commands that succeeded 3+ times, secrets masked). `lean doctor` shows the guard state. See `docs/auto-learning.md`.
+- `lean audit --since=YYYY-MM-DD` (also with `--all`) keeps only sessions modified on or after that date; a bad date is an error.
+- `lean doctor` checks that `.claude/settings.local.json` and `~/.claude/settings.json` are valid JSON, counts the Claude Code sessions recorded for the project, shows the learned read guard state, and reports a check that could not run instead of stopping.
+- `lean init` keeps one copy of an existing Claude Code settings file as `<file>.leantoken.bak` before first changing it (git-ignored, never overwritten, removed with the file by `lean remove`), runs the installed hook once and prints the measured round trip, and says why a hook was not installed when the settings file is invalid.
+- `.gitattributes` (`* text=auto eol=lf`): no more line-ending warnings on Windows.
+- `lean audit --all` prints one row per Claude Code project on this machine (cost in input-equivalent tokens and its share, starting context, share of cache reads above 200k, shell tokens, tokens pruned, cache rewrites, read guard denies), so the global view no longer needs a separate script. `--json` prints the rows.
+- `lean audit` reports the cost mix (cache read, cache write, output, as input-equivalent tokens) and mid-session cache rewrites: calls where most of the context was written again instead of read, split by idle time before the call. On the recorded sessions of 25 projects since 2026-12-07 (21,288 API calls) they were 9.6% of the total, 6.5 points of it after more than 60 minutes idle.
+- `lean audit` reports what agents did after each read-guard outline (whole file, a range of 70%+ of it, a smaller range, nothing) and the net effect in input-equivalent tokens, counting each deny as one extra API call plus the outline. Across all sessions recorded on one machine since 2026-11-25, 29 of 51 denies were followed by a whole-file read.
+- `lean audit` reports the context at each session's first API call (median): instructions and tool, plugin and MCP listings, before any work.
 - MCP results (Claude Code `PostToolUse` hook on `mcp__.*`): JSON of 1,500+ characters is rewritten without dropping data, showing arrays of objects as `{columns, rows}`, when that saves at least 15%. Replayed on the recorded sessions of four projects (193 large JSON results, ~372k tokens): about 74k tokens smaller, 84 results by 15% or more. Each MCP call now pays a hook start (Node.js start-up). `lean audit` has an "MCP tool output" section, and `lean stats` counts the route as `mcp-json`. Run `lean init --global` (or `lean init`) to install the new hook.
 
 ### Changed
+- The CLI exits with a message instead of a stack trace (`LEAN_DEBUG=1` shows it), ignores a closed pipe (`lean audit | head`), stops with a clear message on Node.js older than 18, rejects an unknown command with a suggestion (exit 1; no command still prints help), and warns on stderr about an option a command does not know (`lean doctor --reprt`). `lean prune` splits `PATH` with the platform's separator.
+- `lean audit` no longer advises capping context, using `/clear` or disabling plugins and MCP servers; it reports the measurements only. `lean statusline` shows `ctx 214k` without the `/compact or /clear` warning.
 - The `SessionStart` hook runs with `async: true`, so a new chat does not wait for it to start Node.js. Run `lean init --global` (or `lean init`) to update installed hooks.
-- `lean audit` suggests `--context-cap=200000` only when sessions start at 100k tokens or less; a cap close to the starting context makes Claude Code compact repeatedly.
 - Read guard: files from 10 KB (was 20 KB) are guarded, and so is a read from the top (`offset` 0 or 1) with a `limit` of 300 lines or more. Replayed on the recorded sessions of four projects: 56 whole-file reads returned 10k–20k characters (~207k tokens) and 6 large reads from the top ~47k tokens. These are the reads the change reaches, not savings: the outline and any follow-up read still cost tokens.
 - Read guard and `lean symbols` outline JSON (top-level keys with line ranges), YAML (top-level keys), SQL (statements grouped by table) and `.log`/`.txt` (first and last lines). A one-line JSON file is not guarded.
 - The pruning hook also accepts `rm`, `Remove-Item` and `git add` (without flags that print) as silent setup steps, and a final `| head`, `| tail` or `| Select-Object -First/-Last`. A test run cut this way is left untouched, so a cut-off failure is never reported as passed. On the recorded sessions of four projects this pruned no additional output: 98% of chained-command output came from chains with `cat`, `sed`, `grep` or `head`.
 
 ### Fixed
+- Security: `lean init` and `lean doctor` looked for `lean` with a shell command (`lean --version`, `where lean`). On Windows `cmd.exe` tries the current folder first, so a `lean.cmd` committed to a cloned repository ran when `lean init` was run there. The lookup now reads PATH without running anything and skips relative PATH entries.
+- CI: the test workflow runs with a read-only `GITHUB_TOKEN` (`permissions: contents: read`).
 - Test output: a pytest summary such as `1 failed, 3 passed in 0.5s` is no longer removed, and a run is not reported as passed when the command failed or shows no pass summary.
 - `git status` keeps `nothing to commit, working tree clean`; listing a `node_modules`, `dist` or `build` folder is no longer folded away; `lean prune git log` keeps 15 whole commits instead of 15 lines.
 - `.lean/logs/` gets its own `.gitignore`, so raw output is not committed in projects that do not ignore `.lean/`.
@@ -156,7 +170,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.4.2...v0.5.0
 [0.4.2]: https://github.com/arifahmedjoy/leantoken/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.3.1...v0.4.0

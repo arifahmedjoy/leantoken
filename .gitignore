@@ -24,5 +24,6 @@ Thumbs.db
 *.rar
 
 # LeanToken (removed by `lean remove`)
+.claude/settings.local.json.leantoken.bak
 .lean/
 .claude/settings.local.json

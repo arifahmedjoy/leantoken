@@ -1,7 +1,6 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
 
 const START = '<!-- leantoken:start -->';
 const END = '<!-- leantoken:end -->';
@@ -79,7 +78,7 @@ const HOSTS = {
 };
 
 const GITIGNORE_MARK = '# LeanToken (removed by `lean remove`)';
-const GITIGNORE_LINES = ['.lean/', '.claude/settings.local.json'];
+const GITIGNORE_LINES = ['.lean/', '.claude/settings.local.json', '.claude/settings.local.json.leantoken.bak'];
 
 // Tool names accepted by --only that map onto a shared host (and, for --global, one of its files)
 const ALIASES = {
@@ -103,6 +102,27 @@ function expandOnly(names) {
     else if (pick[key] !== null) (pick[key] = pick[key] || []).push(a.global);
   }
   return { keys, pick, unknown };
+}
+
+/**
+ * The first executable `name` on PATH, found without running anything. A shell lookup (`lean --version`, `where lean`)
+ * also tries the current folder first on Windows, so a cloned repo could run its own lean.cmd. Relative PATH entries are skipped.
+ */
+function findOnPath(name, env = process.env) {
+  const win = process.platform === 'win32';
+  const exts = win ? ['', ...(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)] : [''];
+  for (const dir of (env.PATH || env.Path || '').split(path.delimiter)) {
+    if (!dir || !path.isAbsolute(dir)) continue;
+    for (const ext of exts) {
+      const file = path.join(dir, name + ext);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        if (!win) fs.accessSync(file, fs.constants.X_OK);
+        return file;
+      } catch { /* not in this folder */ }
+    }
+  }
+  return null;
 }
 
 // Claude Code runs the hook only for commands whose output the pruner can shrink (no Node start-up for
@@ -324,6 +344,9 @@ ${END}
     }
     if (!changed) return 'unchanged';
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+    // One copy of the file as it was before LeanToken first touched it; never overwritten by later runs
+    const backup = `${settingsPath}.leantoken.bak`;
+    try { if (fs.existsSync(settingsPath) && !fs.existsSync(backup)) fs.copyFileSync(settingsPath, backup); } catch { /* a backup is a courtesy, not a requirement */ }
     writeJsonAtomic(settingsPath, settings);
     return had ? 'updated' : 'added';
   }
@@ -364,6 +387,7 @@ ${END}
     if (!Object.keys(settings.hooks).length) delete settings.hooks;
     if (!Object.keys(settings).length && path.basename(settingsPath) === 'settings.local.json') {
       fs.unlinkSync(settingsPath);
+      try { fs.unlinkSync(`${settingsPath}.leantoken.bak`); } catch { /* none */ }
       try { fs.rmdirSync(path.dirname(settingsPath)); } catch { /* .claude/ still holds other files */ }
     }
     else writeJsonAtomic(settingsPath, settings);
@@ -495,16 +519,23 @@ ${END}
       }
     }
 
-    const ignored = isGlobal ? [] : this.ensureGitignore(cwd, ['.lean/', ...(wantsHook ? ['.claude/settings.local.json'] : [])]);
-    const onPath = spawnSync('lean --version', { shell: true, encoding: 'utf8' }).status === 0;
+    const ignored = isGlobal ? [] : this.ensureGitignore(cwd, ['.lean/', ...(wantsHook ? ['.claude/settings.local.json', '.claude/settings.local.json.leantoken.bak'] : [])]);
+    const onPath = findOnPath('lean') !== null;
     const out = [
       '⚡ LeanToken initialized successfully!',
       `  ✓ Hosts: ${Object.entries(chosen).map(([k, why]) => `${k} (${why})`).join(', ')}`,
       `  ✓ Directive written/upgraded: ${modified.join(', ') || 'already up to date'}`,
       !wantsHook ? '  - Claude Code hook: skipped'
         : hookStatus === 'user-wide' ? `  ✓ Claude Code auto-prune hook: installed user-wide (~/.claude/settings.json)${this.claudeHookCurrent(globalSettings) ? '' : '; outdated, run: lean init --global'}`
-          : `  ${hooked ? '✓' : '✗'} Claude Code auto-prune hook (${rel(settingsPath)}): ${hookStatus}`
+          : `  ${hooked ? '✓' : '✗'} Claude Code auto-prune hook (${rel(settingsPath)}): ${hookStatus === 'error' ? 'not installed: the settings file is not valid JSON or cannot be written, so it was left unchanged. Fix it, then run: lean init' : hookStatus}`
     ];
+    if (!options.dryRun && ['added', 'updated'].includes(hookStatus)) {
+      // Prove the installed hook runs on this machine, now, instead of leaving that to `lean doctor`
+      try {
+        const smoke = require('./lifecycle').smokeTestHook(path.join(__dirname, '..', '..', 'bin', 'lean.js'), cwd);
+        out.push(smoke.ok ? `  ✓ Hook test run: responded in ${Math.round(smoke.ms)} ms (includes Node.js start-up)` : `  ✗ Hook test run failed (${smoke.why}): run lean doctor`);
+      } catch { /* the doctor repeats this check */ }
+    }
     if (ephemeral && chosen.claude && options.hooks !== false) {
       out.push('  ! Run via npx, so no auto-prune hook was installed. For the hook: npm i -g @arifahmedjoy/leantoken && lean init');
     }
@@ -550,4 +581,4 @@ ${END}
   }
 }
 
-module.exports = { CognitiveShaper, HOSTS, HOOK_PREFIXES, DIRECTIVE_VERSION };
+module.exports = { CognitiveShaper, HOSTS, HOOK_PREFIXES, DIRECTIVE_VERSION, findOnPath };

@@ -6,10 +6,26 @@
  * matching shell call, so it must load only what the hook needs.
  */
 
+if (Number(process.versions.node.split('.')[0]) < 18) {
+  console.error(`LeanToken needs Node.js 18 or newer (this is ${process.versions.node}). Install a current Node.js from https://nodejs.org and run it again.`);
+  process.exit(1);
+}
+
 const fs = require('fs');
 const path = require('path');
 
 const args = process.argv.slice(2);
+const isHook = args[0] === 'hook';
+// A closed pipe (`lean audit | head`) is not an error
+process.stdout.on('error', e => { if (e && e.code === 'EPIPE') process.exit(0); throw e; });
+// Never a stack trace for people (LEAN_DEBUG=1 shows it); a hook must never fail the agent
+process.on('uncaughtException', e => {
+  if (isHook) process.exit(0);
+  console.error(`Error: ${e && e.message ? e.message : e}`);
+  if (process.env.LEAN_DEBUG) console.error(e && e.stack);
+  else console.error('Run again with LEAN_DEBUG=1 for details, or report it: lean doctor --report');
+  process.exit(1);
+});
 // `lean <cmd> --help` shows help instead of running <cmd>; prune and hook pass their arguments on untouched
 const command = !['prune', 'hook'].includes(args[0]) && (args.includes('--help') || args.includes('-h')) ? 'help' : args[0];
 // Colour for people at a terminal only; piped output (what agents read) stays plain
@@ -38,6 +54,9 @@ Setup:
   lean doctor [--fix] [--json]
                              Diagnose Node, PATH, directives, hooks (with a live test run) and project
                              state; --fix runs the suggested lean commands, then checks again
+  lean doctor --report [--json] [--out=<file>]
+                             A report safe to post in a public issue: versions, OS, check results,
+                             counters. Paths, user/host/project names and e-mails are masked
 
 Daily use:
   lean prune <command...>    Run a command and prune its output (raw log kept in .lean/logs/)
@@ -45,18 +64,58 @@ Daily use:
   lean outline <file|dir>    Same as symbols
   lean learn [transcript]    Map hot files and failing commands from Claude Code sessions into .lean/MEMORY.md
                              (the Claude Code hook also refreshes it at session start)
-  lean audit [--sessions=N]  Measure real sessions: what was pruned, what was skipped and why, repeated reads
+  lean audit [--sessions=N] [--since=YYYY-MM-DD]
+                             Measure real sessions: what was pruned, what was skipped and why, repeated reads
+  lean audit --all           One row per Claude Code project on this machine: cost, start context, shell, cache rewrites
   lean stats | statusline    Measured pruning counters for this project
   lean --version | help
 
+Errors show a message only; LEAN_DEBUG=1 adds the stack trace.
 Colour: on in a terminal only; NO_COLOR=1 or --no-color turns it off, FORCE_COLOR=1 forces it.
 `));
+}
+
+const COMMANDS = ['init', 'remove', 'uninstall', 'doctor', 'prune', 'hook', 'symbols', 'outline', 'learn', 'audit', 'stats', 'statusline', 'help', '--help', '-h', '--version', '-v'];
+const FLAGS = {
+  init: ['--only', '--all', '--no-hooks', '--dry-run', '--global', '-g', '--context-cap'],
+  remove: ['--only', '--purge', '--global', '-g'],
+  uninstall: ['--purge'],
+  doctor: ['--fix', '--json', '--report', '--out'],
+  audit: ['--sessions', '--all', '--json', '--since']
+};
+const GLOBAL_FLAGS = ['--no-color', '--help', '-h'];
+
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+/** Warn (on stderr, never fatal) about options a command does not know: a typo must not pass silently. */
+function warnUnknownFlags(cmd) {
+  const known = FLAGS[cmd];
+  if (!known) return;
+  for (const a of args.slice(1)) {
+    if (!a.startsWith('-')) continue;
+    const name = a.split('=')[0];
+    if (known.includes(name) || GLOBAL_FLAGS.includes(name)) continue;
+    const near = known.filter(k => editDistance(k, name) <= 2)[0];
+    console.error(`Warning: lean ${cmd} does not know the option ${name}${near ? ` (did you mean ${near}?)` : ''}; it is ignored. See: lean help`);
+  }
 }
 
 function parseOnly() {
   const onlyArg = args.find(a => a.startsWith('--only='));
   return onlyArg ? onlyArg.slice('--only='.length).split(',').map(s => s.trim()).filter(Boolean) : null;
 }
+
+if (command && !COMMANDS.includes(command)) {
+  const near = COMMANDS.filter(c => !c.startsWith('-') && editDistance(c, command) <= 2)[0];
+  console.error(`Error: unknown command '${command}'${near ? ` (did you mean 'lean ${near}'?)` : ''}. Run 'lean help' for the list.`);
+  process.exit(1);
+}
+warnUnknownFlags(command);
 
 switch (command) {
   case 'init': {
@@ -91,6 +150,24 @@ switch (command) {
   case 'doctor': {
     const { doctor } = require('../src/core/lifecycle');
     let result = doctor();
+    if (args.includes('--report')) {
+      const { buildReport } = require('../src/core/report');
+      const report = buildReport(process.cwd(), { result });
+      const text = args.includes('--json') ? JSON.stringify(report.data, null, 2) : report.markdown;
+      const outArg = args.find(a => a.startsWith('--out='));
+      if (outArg) {
+        const file = path.resolve(outArg.slice('--out='.length));
+        try {
+          fs.writeFileSync(file, text + '\n');
+          console.log(paint(`⚡ LeanToken doctor report written to ${file}\n  Read it, then post it in a new issue: ${require('../src/core/report').ISSUES_URL}`));
+        } catch (e) {
+          console.error(`Error: cannot write ${file}: ${e.code || e.message}`);
+          process.exitCode = 1;
+        }
+      } else console.log(text);
+      if (!result.success) process.exitCode = 1;
+      break;
+    }
     if (args.includes('--fix')) {
       // Run each distinct `lean ...` fix once (in this same install), then check again
       const fixes = [...new Set(result.checks.filter(c => c.level !== 'ok' && c.fix).map(c => c.fix))];
@@ -130,7 +207,7 @@ switch (command) {
     const win = process.platform === 'win32';
     const findExe = name => {
       const exts = path.extname(name) ? [''] : (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';');
-      const dirs = /[\\/]/.test(name) ? [''] : ['.', ...(process.env.PATH || '').split(';').filter(Boolean)];
+      const dirs = /[\\/]/.test(name) ? [''] : ['.', ...(process.env.PATH || '').split(path.delimiter).filter(Boolean)];
       for (const dir of dirs) {
         for (const ext of exts) {
           const file = path.resolve(dir, name + ext);
@@ -231,9 +308,20 @@ switch (command) {
   }
 
   case 'audit': {
-    const { audit, format } = require('../src/core/audit');
+    const { audit, format, auditAll, formatAll } = require('../src/core/audit');
     const n = Number((args.find(a => a.startsWith('--sessions=')) || '').split('=')[1]) || 20;
-    const report = audit(process.cwd(), { sessions: n });
+    const sinceArg = (args.find(a => a.startsWith('--since=')) || '').split('=')[1];
+    let since = 0;
+    if (args.some(a => a.startsWith('--since='))) {
+      since = /^\d{4}-\d{2}-\d{2}$/.test(sinceArg || '') ? Date.parse(`${sinceArg}T00:00:00`) : NaN;
+      if (Number.isNaN(since)) { console.error('Error: --since needs a date as YYYY-MM-DD (for example --since=2026-12-01)'); process.exit(1); }
+    }
+    if (args.includes('--all')) {
+      const all = auditAll({ sessions: n, since });
+      console.log(args.includes('--json') ? JSON.stringify(all, null, 2) : paint(formatAll(all)));
+      break;
+    }
+    const report = audit(process.cwd(), { sessions: n, since });
     if (args.includes('--json')) console.log(JSON.stringify(report, null, 2));
     else console.log(paint(format(report)));
     break;
