@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `lean doctor --report` masks the project, home and temporary folders in full (spaces included) before UNC paths and short host and user names.
+
 ## [0.5.4] - 2026-12-22
 
 ### Fixed

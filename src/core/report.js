@@ -13,17 +13,20 @@ const ISSUES_URL = 'https://github.com/arifahmedjoy/leantoken/issues/new?templat
 /** A function that masks this machine's identifying strings and anything path-, mail- or secret-like. */
 function makeSanitizer(cwd, env = {}) {
   const user = env.user || safe(() => os.userInfo().username, '');
-  const literals = [
-    [cwd, '<project>'], [env.home || os.homedir(), '~'], [env.tmp || os.tmpdir(), '<tmp>'],
-    [env.host || safe(() => os.hostname(), ''), '<host>'], [user, '<user>']
-  ].filter(([v]) => v && v.length >= 3).sort((a, b) => b[0].length - a[0].length);
+  const longest = (a, b) => b[0].length - a[0].length;
+  const keep = list => list.filter(([v]) => v && v.length >= 3).sort(longest);
+  // Known folders first (in full, spaces included), then UNC paths, then the short host and user names
+  const folders = keep([[cwd, '<project>'], [env.home || os.homedir(), '~'], [env.tmp || os.tmpdir(), '<tmp>']]);
+  const names = keep([[env.host || safe(() => os.hostname(), ''), '<host>'], [user, '<user>']]);
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A literal matches with either path separator and any case (Windows paths differ in both)
-  const literalRes = literals.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+'), 'gi'), label]);
+  const toRes = list => list.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+'), 'gi'), label]);
+  const folderRes = toRes(folders), nameRes = toRes(names);
   return text => {
     let t = String(text == null ? '' : text);
-    t = t.replace(/\\\\[\w.$-]+\\[^\s"'`),;]*/g, '<path>'); // UNC paths first: the server name is a host
-    for (const [re, label] of literalRes) t = t.replace(re, label);
+    for (const [re, label] of folderRes) t = t.replace(re, label);
+    t = t.replace(/\\\\[\w.$-]+\\[^\s"'`),;]*/g, '<path>');
+    for (const [re, label] of nameRes) t = t.replace(re, label);
     return t
       .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<email>')
       .replace(/(?<![\w~.<])(?:[A-Za-z]:[\\/]|\/)[\w.@+-]+(?:[\\/][^\s"'`),;]*)+/g, '<path>')

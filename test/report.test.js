@@ -36,6 +36,9 @@ function testReportIsSanitized() {
   const clean = makeSanitizer('C:\\Users\\jdoe\\work\\secret-client', { home: 'C:\\Users\\jdoe', host: 'JDOE-PC', user: 'jdoe', tmp: 'C:\\Temp' });
   const out = clean('cwd c:/users/JDOE/work/secret-client/src host jdoe-pc mail jane.doe@corp.example key zq_abcdefghijklmnopqrstuvwxyz012345 /etc/passwd Bearer abcdefgh12345678');
   for (const leak of ['jdoe', 'JDOE', 'secret-client', 'corp.example', 'abcdefghijklmnopqrstuvwxyz012345', '/etc/passwd', 'abcdefgh12345678']) assert(!out.toLowerCase().includes(leak.toLowerCase()), `masked: ${leak} in ${out}`);
+  const unc = makeSanitizer('\\\\fileserver\\share\\my client\\proj', { home: '\\\\fileserver\\home\\jane doe', host: 'fileserver', user: 'jdoe', tmp: 'C:\\Temp' });
+  const uncOut = unc('at \\\\fileserver\\share\\my client\\proj\\src\\a.js and \\\\fileserver\\home\\jane doe\\.claude and \\\\other\\s\\x');
+  for (const leak of ['fileserver', 'my client', 'jane doe', 'other']) assert(!uncOut.includes(leak), `UNC masked: ${leak} in ${uncOut}`);
   const cwd = tmp('lean-rep-secret-client-');
   const { markdown, data } = buildReport(cwd, { result: { success: true, summary: { ok: 1, warn: 0, bad: 0 }, checks: [{ section: 'Environment', level: 'ok', text: `LeanToken at ${cwd}${path.sep}x, user ${os.userInfo().username}` }] } });
   assert(!markdown.includes(cwd) && !JSON.stringify(data).includes(cwd), 'project path is masked in both forms');
