@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-22
+
 ### Fixed
 - Security: `lean doctor --fix` accepts only the exact fixes `lean init`, `lean init --global` and `lean learn`; `lean remove` deletes the settings backup in every case; `lean doctor --report` masks UNC paths before other names.
 
@@ -183,7 +185,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.4.2...v0.5.0
