@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-22
+
 ### Fixed
 - `lean doctor --report`: user and host names are masked as substrings again; under `~` and the temporary folder only exact LeanToken and AI-tool config files stay readable, and other paths are masked to the end of the path, spaces included.
 
@@ -203,7 +205,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.3...v0.5.4
