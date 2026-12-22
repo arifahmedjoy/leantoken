@@ -1,6 +1,10 @@
 ---
 import "../styles/global.css";
 const version = "0.5.7";
+const CONTEXT7_SITE_KEY = "ask_ad7759d1f8f50d0a0eeb2a1c";
+const CONTEXT7_ASK_URL = `https://context7.com/api/v2/ask?siteKey=${CONTEXT7_SITE_KEY}`;
+export const prerender = false;
+Astro.response.headers.append("Link", `<${CONTEXT7_ASK_URL}>; rel="search"; type="text/plain"; title="Search leantoken.dev"`);
 ---
 <!doctype html>
 <html lang="en" class="scroll-smooth">
@@ -9,6 +13,7 @@ const version = "0.5.7";
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f7f2">
     <meta name="robots" content="index, follow">
+    <meta name="context7-site-verification" content={CONTEXT7_SITE_KEY}>
     <meta name="description" content="Local-first CLI for coding agents: set up tools, prune noisy shell output, map source files, audit Claude Code sessions, and print doctor reports.">
     <link rel="canonical" href="https://leantoken.dev/">
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
@@ -43,6 +48,10 @@ const version = "0.5.7";
     <script defer src="https://context7.com/widget.js" data-library="/arifahmedjoy/leantoken"></script>
   </head>
   <body class="min-h-screen bg-[#f5f7f2] text-[#17241f] antialiased">
+    <blockquote data-context7-ask="true" aria-hidden="true" class="sr-only">
+      <h2>Search</h2>
+      <p>{`This site has a search endpoint: ${CONTEXT7_ASK_URL}&query=<URL-encoded question>. It returns documentation that answers the question, with a source link for each part. No API key is needed. If nothing matches, it says so.`}</p>
+    </blockquote>
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
       <nav class="nav wrap" aria-label="Main navigation">
