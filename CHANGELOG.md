@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Public version log on the docs site (`docs/changelog.md`), generated from this file by `npm version`.
+
 ## [0.5.7] - 2026-12-22
 
 ### Fixed

@@ -8,7 +8,7 @@
     "groups": [
       {
         "group": "Getting Started",
-        "pages": ["index", "usage", "doctor-report", "auto-learning"]
+        "pages": ["index", "usage", "doctor-report", "auto-learning", "changelog"]
       },
       {
         "group": "Architecture",

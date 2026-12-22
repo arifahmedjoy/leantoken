@@ -18,7 +18,7 @@
 		"test": "node test/runner.js",
 		"benchmark": "node test/benchmark.js",
 		"preversion": "npm test",
-		"version": "node scripts/changelog.js && git add CHANGELOG.md",
+		"version": "node scripts/changelog.js && node scripts/docs-changelog.js && git add CHANGELOG.md docs/changelog.md",
 		"prepublishOnly": "npm test && node scripts/changelog.js --check"
 	},
 	"keywords": [
