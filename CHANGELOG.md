@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-22
+
 ### Fixed
 - Security: the settings backup is skipped when anything, including a dangling link, is at the backup path (the exclusive copy alone still wrote through a link on Windows).
 
@@ -188,7 +190,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.0...v0.5.1
