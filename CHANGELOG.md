@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Security: `lean doctor --fix` accepts only the exact fixes `lean init`, `lean init --global` and `lean learn`; `lean remove` deletes the settings backup in every case; `lean doctor --report` masks UNC paths before other names.
+
 ## [0.5.2] - 2026-12-22
 
 ### Fixed

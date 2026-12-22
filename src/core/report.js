@@ -22,10 +22,10 @@ function makeSanitizer(cwd, env = {}) {
   const literalRes = literals.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+'), 'gi'), label]);
   return text => {
     let t = String(text == null ? '' : text);
+    t = t.replace(/\\\\[\w.$-]+\\[^\s"'`),;]*/g, '<path>'); // UNC paths first: the server name is a host
     for (const [re, label] of literalRes) t = t.replace(re, label);
     return t
       .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '<email>')
-      .replace(/\\\\[\w.$-]+\\[^\s"'`),;]*/g, '<path>')
       .replace(/(?<![\w~.<])(?:[A-Za-z]:[\\/]|\/)[\w.@+-]+(?:[\\/][^\s"'`),;]*)+/g, '<path>')
       .replace(/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 <redacted>')
       .replace(/\b[A-Za-z0-9_-]{32,}\b/g, '<redacted>');
