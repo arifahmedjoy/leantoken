@@ -1,5 +1,6 @@
 ---
 import "../styles/global.css";
+const version = "0.5.7";
 ---
 <!doctype html>
 <html lang="en" class="scroll-smooth">
@@ -8,13 +9,13 @@ import "../styles/global.css";
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f5f7f2">
     <meta name="robots" content="index, follow">
-    <meta name="description" content="LeanToken is a local-first CLI for coding agents: initialize supported tools, prune noisy shell output, map source files, and audit real Claude Code sessions.">
+    <meta name="description" content="Local-first CLI for coding agents: set up tools, prune noisy shell output, map source files, audit Claude Code sessions, and print doctor reports.">
     <link rel="canonical" href="https://leantoken.dev/">
     <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="LeanToken">
     <meta property="og:title" content="LeanToken — Keep coding-agent context lean">
-    <meta property="og:description" content="A local-first CLI to initialize coding tools, prune noisy command output, map code, and audit Claude Code sessions.">
+    <meta property="og:description" content="A local-first CLI to initialize coding tools, prune noisy command output, map code, audit Claude Code sessions, and print doctor reports.">
     <meta property="og:url" content="https://leantoken.dev/">
     <meta property="og:image" content="https://leantoken.dev/assets/og-image.png">
     <meta property="og:image:width" content="1200">
@@ -23,24 +24,22 @@ import "../styles/global.css";
     <meta property="og:image:alt" content="LeanToken keeps coding-agent context focused with local command pruning and source outlines.">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="LeanToken — Keep coding-agent context lean">
-    <meta name="twitter:description" content="A local-first CLI to initialize coding tools, prune noisy command output, map code, and audit Claude Code sessions.">
+    <meta name="twitter:description" content="A local-first CLI to initialize coding tools, prune noisy command output, map code, audit Claude Code sessions, and print doctor reports.">
     <meta name="twitter:image" content="https://leantoken.dev/assets/og-image.png">
     <title>LeanToken — Local CLI for Cleaner Coding-Agent Context</title>
-    <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "LeanToken",
-        "url": "https://leantoken.dev/",
-        "description": "A local-first CLI for coding agents: initialize supported tools, prune noisy shell output, map source files, and audit Claude Code sessions.",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Windows, macOS, Linux",
-        "softwareVersion": "0.3.1",
-        "license": "https://opensource.org/license/mit",
-        "codeRepository": "https://github.com/arifahmedjoy/leantoken",
-        "programmingLanguage": "JavaScript"
-      }
-    </script>
+    <script type="application/ld+json" set:html={JSON.stringify({
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "LeanToken",
+      "url": "https://leantoken.dev/",
+      "description": "A local-first CLI for coding agents: initialize supported tools, prune noisy shell output, map source files, and audit Claude Code sessions.",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Windows, macOS, Linux",
+      "softwareVersion": version,
+      "license": "https://opensource.org/license/mit",
+      "codeRepository": "https://github.com/arifahmedjoy/leantoken",
+      "programmingLanguage": "JavaScript"
+    }, null, 2)} />
     <script defer src="https://context7.com/widget.js" data-library="/arifahmedjoy/leantoken"></script>
   </head>
   <body class="min-h-screen bg-[#f5f7f2] text-[#17241f] antialiased">
@@ -64,6 +63,8 @@ import "../styles/global.css";
           <a href="https://docs.leantoken.dev/" target="_blank" rel="noopener noreferrer">
             Docs <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span>
           </a>
+          <a href="https://docs.leantoken.dev/doctor-report" target="_blank" rel="noopener noreferrer">Doctor report <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
+          <a href="https://docs.leantoken.dev/auto-learning" target="_blank" rel="noopener noreferrer">How it learns <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
           <a href="https://context7.com/arifahmedjoy/leantoken" target="_blank" rel="noopener noreferrer">
             Context7 <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span>
           </a>
@@ -213,8 +214,8 @@ import "../styles/global.css";
               </div>
               <p class="feature-index">03 / LEARNING</p>
               <h3>Remember project patterns</h3>
-              <p>Analyze recent Claude Code sessions to map frequently read files and recurring command errors into local project memory.</p>
-              <code class="feature-code">lean learn session.jsonl</code>
+              <p>Analyze recent Claude Code sessions to map frequently read files and recurring command errors into local project memory. It also remembers test and build commands that worked, and pauses its own read guard for 14 days in a project where the guard's measured net effect is negative. Learning runs locally on the session files Claude Code already keeps.</p>
+              <code class="feature-code">lean learn</code>
             </article>
             <article class="feature-card">
               <div class="feature-icon feature-icon-blue" aria-hidden="true">
@@ -222,8 +223,17 @@ import "../styles/global.css";
               </div>
               <p class="feature-index">04 / MEASUREMENT</p>
               <h3>Audit real sessions</h3>
-              <p>See model token counts, shell output pruned or skipped, repeated reads, and the files your Claude Code sessions use most.</p>
-              <code class="feature-code">lean audit</code>
+              <p>See model token counts, shell output pruned or skipped, repeated reads, and the files your Claude Code sessions use most. Get one row per project on the machine with <code>lean audit --all</code>, limit by date with <code>--since=YYYY-MM-DD</code>, and see cost mix and cache rewrites.</p>
+              <code class="feature-code">lean audit --all</code>
+            </article>
+            <article class="feature-card">
+              <div class="feature-icon feature-icon-green" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 3 4 7v5c0 4.6 3.4 7.8 8 9 4.6-1.2 8-4.4 8-9V7l-8-4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <p class="feature-index">05 / DIAGNOSTICS</p>
+              <h3>Doctor and public reports</h3>
+              <p><code>lean doctor</code> checks the install, hooks (with a live test run) and project state. <code>lean doctor --report</code> prints a report you can post in a public issue, with project, user and host names, paths and e-mail addresses masked, and nothing read from your sessions.</p>
+              <code class="feature-code">lean doctor --report</code>
             </article>
             <article class="feature-card feature-card-wide">
               <div class="wide-copy">
@@ -269,7 +279,7 @@ import "../styles/global.css";
       <section class="start-section">
         <div class="wrap start-wrap">
           <div>
-            <p class="eyebrow eyebrow-light">v0.3.1 · Open source · MIT · Node.js 18+</p>
+            <p class="eyebrow eyebrow-light">v{version} · Open source · MIT · Node.js 18+</p>
             <h2 id="get-started" tabindex="-1">Make room for<br><span>the real work.</span></h2>
             <p>Install LeanToken from npm, then initialize the coding tools detected for your project. Preview the changes first if you like.</p>
           </div>
@@ -342,6 +352,8 @@ lean doctor</code></pre>
           <a href="https://github.com/arifahmedjoy/leantoken/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer">Security <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
           <a href="https://www.npmjs.com/package/@arifahmedjoy/leantoken" target="_blank" rel="noopener noreferrer">npm <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
           <a href="https://docs.leantoken.dev/" target="_blank" rel="noopener noreferrer">Docs <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
+          <a href="https://docs.leantoken.dev/doctor-report" target="_blank" rel="noopener noreferrer">Doctor report <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
+          <a href="https://docs.leantoken.dev/auto-learning" target="_blank" rel="noopener noreferrer">How it learns <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
           <a href="https://context7.com/arifahmedjoy/leantoken" target="_blank" rel="noopener noreferrer">Context7 <span aria-hidden="true">↗</span><span class="sr-only">(opens in a new tab)</span></a>
         </div>
       </div>
