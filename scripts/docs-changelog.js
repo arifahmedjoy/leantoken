@@ -11,6 +11,7 @@ const source = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').replace(
 const first = source.indexOf('\n## [');
 let body = source.slice(first + 1);
 body = body.replace(/^## \[Unreleased\]\n[\s\S]*?(?=^## \[)/m, ''); // released versions only
+body = body.replace(/^\[Unreleased\]:.*\n/m, '');
 
 const page = `---
 title: Changelog
