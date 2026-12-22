@@ -379,6 +379,7 @@ ${END}
     let settings;
     try { settings = this.readSettings(settingsPath); } catch { return false; }
     if (!settings.hooks || !this.hasClaudeHook(settingsPath)) return false;
+    try { fs.unlinkSync(`${settingsPath}.leantoken.bak`); } catch { /* none */ } // the copy may hold settings the user has since changed or removed
     for (const event of Object.keys(settings.hooks)) {
       if (!Array.isArray(settings.hooks[event])) continue;
       settings.hooks[event] = this.withoutOurHooks(settings.hooks[event]);

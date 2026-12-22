@@ -171,7 +171,8 @@ switch (command) {
     if (args.includes('--fix')) {
       // Run each distinct `lean ...` fix once (in this same install), then check again
       const fixes = [...new Set(result.checks.filter(c => c.level !== 'ok' && c.fix).map(c => c.fix))];
-      const runnable = fixes.filter(f => /^lean \S/.test(f));
+      // Only these lean commands: a fix is derived from check text, so it must never reach `lean prune` or `lean hook`
+      const runnable = fixes.filter(f => /^lean (init|learn)( (--[\w-]+(=[\w,.-]+)?|-g))*$/.test(f));
       if (!runnable.length) console.log(paint(fixes.length ? '⚡ LeanToken doctor --fix: nothing it can run itself' : '⚡ LeanToken doctor --fix: nothing to fix'));
       for (const f of runnable) {
         console.log(paint(`\n⚡ LeanToken doctor --fix: running ${f}`));

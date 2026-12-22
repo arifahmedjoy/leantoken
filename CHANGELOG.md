@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Security: `lean doctor --fix` runs only `lean init` and `lean learn` fixes; the invalid-settings check no longer quotes the JSON parser message (it can contain file text, and fixes are read from check text). `lean doctor --report` also masks UNC paths, and `lean remove` deletes the `.leantoken.bak` settings copy.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

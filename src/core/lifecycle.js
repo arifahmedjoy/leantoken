@@ -155,8 +155,8 @@ function doctor(cwd = process.cwd()) {
     const globalFile = path.join(home, '.claude', 'settings.json');
     for (const f of [localFile, globalFile]) {
       if (!fs.existsSync(f)) continue;
-      try { JSON.parse(fs.readFileSync(f, 'utf8') || '{}'); } catch (e) {
-        bad.push(`${f === localFile ? '.claude/settings.local.json' : '~/.claude/settings.json'} is not valid JSON (${e.message.split('\n')[0]}): Claude Code ignores it and LeanToken will not change it until you fix it`);
+      try { JSON.parse(fs.readFileSync(f, 'utf8') || '{}'); } catch {
+        bad.push(`${f === localFile ? '.claude/settings.local.json' : '~/.claude/settings.json'} is not valid JSON: Claude Code ignores it and LeanToken will not change it until you fix it`);
       }
     }
     const local = readHooks(localFile);
