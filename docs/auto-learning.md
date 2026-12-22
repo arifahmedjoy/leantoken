@@ -41,10 +41,25 @@ now judges itself per project instead of staying on by default.
 
 Learning acts on shell output, file reads and MCP results. In 124 recorded
 sessions those were 11.6% of spend; the context carried into each call is the
-rest. See [the measured audit](15-measured-efficiency-audit-2026-12-22). Run
-`lean audit` for the same numbers on your own sessions.
+rest. Run `lean audit` (one project) or `lean audit --all` (every project on this
+machine) for the same numbers on your own sessions.
 
 ## Refresh
 
 `lean learn` refreshes it now. The `SessionStart` hook refreshes it in the
 background when newer sessions exist and `.lean/MEMORY.md` is over an hour old.
+
+## Privacy
+
+Learning reads only the session files Claude Code already keeps on your
+machine. Results stay in `.lean/` (git-ignored) and LeanToken's config folder.
+Commands and error lines pass through a redactor for tokens, passwords, URL
+credentials and known key formats before they are written, and commands that
+still contain a masked value are not remembered at all.
+
+## Check what it decided
+
+```sh
+lean doctor      # shows the read guard as active or paused, with the date
+lean audit       # the read guard section: outcomes and net effect
+```

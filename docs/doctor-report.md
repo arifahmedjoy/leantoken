@@ -41,3 +41,25 @@ a name you chose yourself can still read as a word.
 
 Open a [new issue](https://github.com/arifahmedjoy/leantoken/issues/new?template=bug_report.yml)
 and paste the report. The bug report template asks for it.
+
+## Example
+
+```text
+# LeanToken doctor report
+
+- LeanToken 0.5.7 (npm install)
+- OS win32 x64 (release 10.0.26200), Node.js 24.21.0
+- Result: 18 passed, 1 warning(s), 0 failed
+
+## Claude Code hook
+
+- ✓ Hook test run: responded in 115 ms (measured now, includes Node.js start-up)
+```
+
+## Related options
+
+| Command | Use |
+| :--- | :--- |
+| `lean doctor` | Human-readable checks on this machine |
+| `lean doctor --fix` | Runs `lean init`, `lean init --global` or `lean learn` where a check suggests it, then checks again |
+| `lean doctor --json` | Checks as JSON, not masked: for your own scripts, not for posting |
