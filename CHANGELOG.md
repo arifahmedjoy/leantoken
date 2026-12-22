@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Security: `lean init` no longer writes through a link planted at the settings backup path (`.leantoken.bak`).
+
 ## [0.5.1] - 2026-12-22
 
 ### Fixed

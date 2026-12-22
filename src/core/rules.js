@@ -346,7 +346,8 @@ ${END}
     fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
     // One copy of the file as it was before LeanToken first touched it; never overwritten by later runs
     const backup = `${settingsPath}.leantoken.bak`;
-    try { if (fs.existsSync(settingsPath) && !fs.existsSync(backup)) fs.copyFileSync(settingsPath, backup); } catch { /* a backup is a courtesy, not a requirement */ }
+    // COPYFILE_EXCL fails on any existing entry, including a link a cloned repository planted there
+    try { if (fs.existsSync(settingsPath)) fs.copyFileSync(settingsPath, backup, fs.constants.COPYFILE_EXCL); } catch { /* exists, or a courtesy that failed */ }
     writeJsonAtomic(settingsPath, settings);
     return had ? 'updated' : 'added';
   }

@@ -73,6 +73,16 @@ function testInitBackupAndBadSettings() {
   fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('Bash(ls)', 'Bash(pwd)'));
   lean(['init', '--only=claude'], cwd, home);
   assert(fs.readFileSync(bak, 'utf8').includes('Bash(ls)'), 'a later run never overwrites the backup');
+  // A link planted at the backup path is never written through
+  const victim = path.join(tmp('lean-bak-victim-'), 'victim.txt');
+  fs.rmSync(bak);
+  try {
+    fs.symlinkSync(victim, bak);
+    fs.writeFileSync(file, '{"permissions":{}}');
+    lean(['init', '--only=claude'], cwd, home);
+    assert(!fs.existsSync(victim), 'no file written through a link at the backup path');
+    fs.unlinkSync(bak);
+  } catch (e) { if (e.name === 'AssertionError') throw e; }
   fs.writeFileSync(file, '{bad');
   const broken = lean(['init', '--only=claude'], cwd, home);
   assert(/not valid JSON/.test(broken.stdout) && fs.readFileSync(file, 'utf8') === '{bad', 'invalid settings are reported and left untouched');
