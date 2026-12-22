@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Security: the settings backup is skipped when anything, including a dangling link, is at the backup path (the exclusive copy alone still wrote through a link on Windows).
+
 ## [0.5.3] - 2026-12-22
 
 ### Fixed
