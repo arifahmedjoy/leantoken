@@ -11,3 +11,8 @@ dist/
 
 .DS_Store
 *.log
+
+# LeanToken (removed by `lean remove`)
+.lean/
+.claude/settings.local.json
+.claude/settings.local.json.leantoken.bak
