@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `lean doctor --report` masks a folder name only at a path boundary and masks what follows `~` and `<tmp>` except LeanToken's and the AI tools' own dot-folders (`.claude`, `.gemini`, `.codeium`, `.lean`, `.config`).
+
 ## [0.5.5] - 2026-12-22
 
 ### Fixed

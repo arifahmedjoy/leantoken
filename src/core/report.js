@@ -20,11 +20,13 @@ function makeSanitizer(cwd, env = {}) {
   const names = keep([[env.host || safe(() => os.hostname(), ''), '<host>'], [user, '<user>']]);
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // A literal matches with either path separator and any case (Windows paths differ in both)
-  const toRes = list => list.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+'), 'gi'), label]);
+  const toRes = list => list.map(([v, label]) => [new RegExp(v.split(/[\\/]+/).map(esc).join('[\\\\/]+') + '(?![\\w-])', 'gi'), label]);
   const folderRes = toRes(folders), nameRes = toRes(names);
   return text => {
     let t = String(text == null ? '' : text);
     for (const [re, label] of folderRes) t = t.replace(re, label);
+    // Under the home and temporary folders only LeanToken's and the AI tools' own dot-folders stay readable
+    t = t.replace(/(~|<tmp>)[\\/](?!\.(?:claude|gemini|codeium|lean|config)(?:[\\/]|$|\s))[^\s"'`),;]*/g, '$1/<path>');
     t = t.replace(/\\\\[\w.$-]+\\[^\s"'`),;]*/g, '<path>');
     for (const [re, label] of nameRes) t = t.replace(re, label);
     return t
