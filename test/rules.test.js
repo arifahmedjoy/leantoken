@@ -194,6 +194,7 @@ function testHostChoices() {
   const proj = path.join(base, 'proj');
   const home = path.join(base, 'home');
   fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  const realProj = fs.realpathSync(proj); // macOS: /var/... is /private/var/... once process.cwd() resolves it
   fs.mkdirSync(path.join(home, '.codeium', 'windsurf'), { recursive: true }); // a leftover folder: the weak signal
   fs.mkdirSync(path.join(home, '.gemini'));
   const prev = { cfg: process.env.LEANTOKEN_CONFIG_DIR, h: process.env.HOME, u: process.env.USERPROFILE, cwd: process.cwd() };
@@ -202,21 +203,21 @@ function testHostChoices() {
   process.chdir(proj);
   try {
     const shaper = new CognitiveShaper();
-    assert(shaper.effectiveHosts(proj, home).windsurf, 'Detected from the home folder');
-    assert.deepStrictEqual(shaper.pendingHosts(proj, home).map(([k]) => k).sort(), ['gemini', 'windsurf'], 'Both are new to the user');
+    assert(shaper.effectiveHosts(realProj, home).windsurf, 'Detected from the home folder');
+    assert.deepStrictEqual(shaper.pendingHosts(realProj, home).map(([k]) => k).sort(), ['gemini', 'windsurf'], 'Both are new to the user');
     const ask = text => { const i = new PassThrough(); const p = shaper.askHosts([['gemini', 'x'], ['windsurf', 'y']], i, new PassThrough()); i.end(text); return p; };
     ask('2\n').then(r => assert.deepStrictEqual(r, ['windsurf'], 'Number 2 leaves Windsurf out'));
     ask('\n').then(r => assert.deepStrictEqual(r, [], 'Enter keeps all'));
     ask('').then(r => assert.deepStrictEqual(r, [], 'Closed input keeps all'));
 
     assert.strictEqual(shaper.init({ skip: ['bogus'] }).success, false, 'Unknown host names are rejected');
-    assert(!fs.existsSync(shaper.choicesFile(proj)), 'A rejected choice saves nothing');
+    assert(!fs.existsSync(shaper.choicesFile(realProj)), 'A rejected choice saves nothing');
     assert(shaper.init({ skip: ['windsurf'], hooks: false }).success);
     assert(!fs.existsSync(path.join(proj, '.windsurf')), 'The skipped tool gets no file');
     assert(fs.existsSync(path.join(proj, 'GEMINI.md')), 'The others are still set up');
-    assert.deepStrictEqual(shaper.loadChoices(proj).skip, ['windsurf'], 'The choice is remembered');
-    assert(!shaper.effectiveHosts(proj, home).windsurf, 'Skipped tool is no longer used');
-    assert.deepStrictEqual(shaper.pendingHosts(proj, home).map(([k]) => k), ['gemini'], 'Only the tool the user has not answered about is still asked');
+    assert.deepStrictEqual(shaper.loadChoices(realProj).skip, ['windsurf'], 'The choice is remembered');
+    assert(!shaper.effectiveHosts(realProj, home).windsurf, 'Skipped tool is no longer used');
+    assert.deepStrictEqual(shaper.pendingHosts(realProj, home).map(([k]) => k), ['gemini'], 'Only the tool the user has not answered about is still asked');
     shaper.init({ hooks: false });
     assert(!fs.existsSync(path.join(proj, '.windsurf')), 'A later plain init keeps the choice');
     shaper.init({ skip: [], hooks: false });
