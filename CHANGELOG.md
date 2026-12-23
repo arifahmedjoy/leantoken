@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Changed
 - `lean init` no longer silently sets up a tool that was found only because its folder exists in your home directory (for example `~/.codeium/windsurf`, which leftovers and other tools also create). A terminal asks once per project which detected tools to use; scripts get a notice naming the guessed tools. `lean doctor` lists the tools in use and the ones you skipped.
 
@@ -217,7 +219,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...v0.6.0
 [0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.4...v0.5.5

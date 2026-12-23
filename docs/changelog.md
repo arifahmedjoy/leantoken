@@ -8,6 +8,20 @@ description: What changed in each LeanToken release.
 Every release of [@arifahmedjoy/leantoken](https://www.npmjs.com/package/@arifahmedjoy/leantoken), newest first.
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Check yours with `lean --version`.
 
+## [0.6.0] - 2026-12-23
+
+### Changed
+- `lean init` no longer silently sets up a tool that was found only because its folder exists in your home directory (for example `~/.codeium/windsurf`, which leftovers and other tools also create). A terminal asks once per project which detected tools to use; scripts get a notice naming the guessed tools. `lean doctor` lists the tools in use and the ones you skipped.
+
+### Added
+- `lean init --skip=<hosts>|none`: leave detected tools out of a project (for example `--skip=windsurf`). The choice is remembered in LeanToken's config folder, not in the repository. Files LeanToken wrote earlier for a skipped tool are removed when they hold nothing else.
+- Opt-in Bash read guard: `lean init --bash-guard=on|off`. A lone `cat <file>` (no pipe, redirect, glob or second file) of a large file is answered once with the file's outline, like the Read guard; running the same cat again is allowed. The hook starts only for commands matching `cat *`. `lean audit` scores these denies in its read-guard section so the net can be checked.
+- `lean init --global` in a terminal also runs `lean trim`, so unused plugins can be reviewed during setup.
+- `lean trim`: lists enabled plugins and user-level MCP servers with no use in the newest 200 sessions (every enabled one adds listings to each session's starting context). A terminal asks which plugins to disable; `--disable=<ids>` does it directly. Nothing changes unasked, and one backup of `~/.claude/settings.json` is kept.
+- `lean audit` context section lists what this machine loads into every session's starting context: memory file sizes (estimated tokens), enabled plugin count and user-level MCP server count, read from the local settings files.
+- `lean init` detects the LeanToken directive in both `./CLAUDE.md` and `~/.claude/CLAUDE.md` (Claude Code loads both, so it is sent twice per session). It reports the size (estimated at 3.8 characters per token, as in `lean prune`), and removes one copy only on request: a terminal prompt (Enter keeps both) or `--dedupe=project|global|keep`.
+- Public version log on the docs site (`docs/changelog.md`), generated from this file by `npm version`.
+
 ## [0.5.7] - 2026-12-22
 
 ### Fixed
@@ -206,6 +220,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Chec
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
+[0.6.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...v0.6.0
 [0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.4...v0.5.5
