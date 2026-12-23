@@ -89,7 +89,7 @@ Windows, macOS and Linux.
 ```sh
 npm install -g @arifahmedjoy/leantoken
 cd your-project
-lean init          # add --dry-run to preview first
+lean init          # add --dry-run to preview first; it asks which detected tools to use (--skip=<hosts> leaves one out)
 lean doctor        # confirms everything works (lean doctor --fix repairs what it finds)
 lean doctor --report   # a report safe to post in a public issue (no paths, names or e-mails)
 ```

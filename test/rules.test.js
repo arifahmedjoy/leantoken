@@ -108,6 +108,127 @@ function testDetection() {
   console.log('  ✓ Host detection from repo and machine signals');
 }
 
+function testOverlap() {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-overlap-'));
+  const home = path.join(dir, 'home');
+  const cwd = path.join(dir, 'proj');
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.mkdirSync(cwd);
+  try {
+    const shaper = new CognitiveShaper();
+    const block = shaper.getRules();
+    fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), `# Mine\n\n${block}\n`);
+    assert(shaper.detectOverlap(cwd, home) === null, 'One copy is not an overlap');
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), `# Global\n\n${block}\n`);
+    const o = shaper.detectOverlap(cwd, home);
+    assert(o && o.project.tokens > 0 && o.global.tokens > 0, 'Both copies are detected, with a size');
+    assert(fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8').includes('# Global'), 'Detection changes nothing');
+    assert(shaper.dedupe('global', o) === 'cleaned', 'Removing one copy keeps the rest of the file');
+    const left = fs.readFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'utf8');
+    assert(left.includes('# Global') && !left.includes('leantoken:start'), 'Only the block is removed');
+    assert(fs.readFileSync(path.join(cwd, 'CLAUDE.md'), 'utf8').includes('leantoken:start'), 'The other file is untouched');
+    assert(shaper.detectOverlap(cwd, home) === null, 'No overlap after removal');
+    const { PassThrough } = require('stream');
+    const ask = async text => { const i = new PassThrough(); const o = new PassThrough(); const p = shaper.askDedupe({ project: { tokens: 1 } }, i, o); i.end(text); return p; };
+    ask('2\n').then(r => assert(r === 'project', 'Choice 2 removes from the project'));
+    ask('3\n').then(r => assert(r === 'global', 'Choice 3 removes from the global file'));
+    ask('\n').then(r => assert(r === null, 'Enter keeps both'));
+    ask('').then(r => assert(r === null, 'Closed input keeps both'));
+    console.log('  ✓ Directive in both global and project CLAUDE.md is detected, then removed only on request');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function testTrim() {
+  const os = require('os');
+  const trim = require('../src/core/trim');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-trim-'));
+  try {
+    fs.mkdirSync(path.join(home, '.claude', 'projects', 'p'), { recursive: true });
+    const settings = path.join(home, '.claude', 'settings.json');
+    fs.writeFileSync(settings, JSON.stringify({ model: 'x', enabledPlugins: { 'used-one@m': true, 'idle-one@m': true, 'off@m': false } }));
+    fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'my-srv': {}, 'idle-srv': {} } }));
+    fs.writeFileSync(path.join(home, '.claude', 'projects', 'p', 's.jsonl'), '{"name":"Skill","input":{"skill":"used-one:thing"}}\n{"name":"mcp__my_srv__tool"}\n');
+    const r = trim.detectUnused(home);
+    assert.deepStrictEqual(r.unusedPlugins, ['idle-one@m'], 'Only the enabled plugin without a trace is listed');
+    assert.deepStrictEqual(r.unusedServers, ['idle-srv'], 'Only the MCP server without a trace is listed');
+    assert.strictEqual(fs.readFileSync(settings, 'utf8').includes('"idle-one@m": true') || fs.readFileSync(settings, 'utf8').includes('"idle-one@m":true'), true, 'Detection changes nothing');
+    assert.deepStrictEqual(trim.disablePlugins(['idle-one@m', 'used-one@m', 'ghost@m'].slice(0, 1), home), ['idle-one@m']);
+    const after = JSON.parse(fs.readFileSync(settings, 'utf8'));
+    assert(after.enabledPlugins['idle-one@m'] === false && after.enabledPlugins['used-one@m'] === true && after.model === 'x', 'Only the chosen plugin is disabled');
+    assert(fs.existsSync(`${settings}.leantoken.bak`), 'A backup is kept');
+    assert.deepStrictEqual(trim.disablePlugins(['ghost@m'], home), [], 'Unknown ids change nothing');
+    console.log('  ✓ trim: unused plugins and MCP servers detected without changes; disabling is explicit and backed up');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+function testBashGuardRegistration() {
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-bg-'));
+  const prev = process.env.LEANTOKEN_CONFIG_DIR;
+  process.env.LEANTOKEN_CONFIG_DIR = dir;
+  try {
+    const shaper = new CognitiveShaper();
+    const has = () => shaper.hookEvents().PreToolUse.some(g => g.matcher === 'Bash');
+    assert(!has(), 'Off by default: no Bash group');
+    shaper.setBashGuard('on');
+    const g = shaper.hookEvents().PreToolUse.find(x => x.matcher === 'Bash');
+    assert(g && g.hooks[0].if === 'Bash(cat *)', 'Opted in: only cat commands start the hook');
+    shaper.setBashGuard('off');
+    assert(!has(), 'Off again removes it');
+    console.log('  ✓ Bash read guard is registered only when opted in, and only for cat');
+  } finally {
+    if (prev === undefined) delete process.env.LEANTOKEN_CONFIG_DIR; else process.env.LEANTOKEN_CONFIG_DIR = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function testHostChoices() {
+  const os = require('os');
+  const { PassThrough } = require('stream');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-hc-'));
+  const proj = path.join(base, 'proj');
+  const home = path.join(base, 'home');
+  fs.mkdirSync(path.join(proj, '.git'), { recursive: true });
+  fs.mkdirSync(path.join(home, '.codeium', 'windsurf'), { recursive: true }); // a leftover folder: the weak signal
+  fs.mkdirSync(path.join(home, '.gemini'));
+  const prev = { cfg: process.env.LEANTOKEN_CONFIG_DIR, h: process.env.HOME, u: process.env.USERPROFILE, cwd: process.cwd() };
+  process.env.LEANTOKEN_CONFIG_DIR = path.join(base, 'cfg');
+  process.env.HOME = process.env.USERPROFILE = home;
+  process.chdir(proj);
+  try {
+    const shaper = new CognitiveShaper();
+    assert(shaper.effectiveHosts(proj, home).windsurf, 'Detected from the home folder');
+    assert.deepStrictEqual(shaper.pendingHosts(proj, home).map(([k]) => k).sort(), ['gemini', 'windsurf'], 'Both are new to the user');
+    const ask = text => { const i = new PassThrough(); const p = shaper.askHosts([['gemini', 'x'], ['windsurf', 'y']], i, new PassThrough()); i.end(text); return p; };
+    ask('2\n').then(r => assert.deepStrictEqual(r, ['windsurf'], 'Number 2 leaves Windsurf out'));
+    ask('\n').then(r => assert.deepStrictEqual(r, [], 'Enter keeps all'));
+    ask('').then(r => assert.deepStrictEqual(r, [], 'Closed input keeps all'));
+
+    assert.strictEqual(shaper.init({ skip: ['bogus'] }).success, false, 'Unknown host names are rejected');
+    assert(!fs.existsSync(shaper.choicesFile(proj)), 'A rejected choice saves nothing');
+    assert(shaper.init({ skip: ['windsurf'], hooks: false }).success);
+    assert(!fs.existsSync(path.join(proj, '.windsurf')), 'The skipped tool gets no file');
+    assert(fs.existsSync(path.join(proj, 'GEMINI.md')), 'The others are still set up');
+    assert.deepStrictEqual(shaper.loadChoices(proj).skip, ['windsurf'], 'The choice is remembered');
+    assert(!shaper.effectiveHosts(proj, home).windsurf, 'Skipped tool is no longer used');
+    assert.deepStrictEqual(shaper.pendingHosts(proj, home).map(([k]) => k), ['gemini'], 'Only the tool the user has not answered about is still asked');
+    shaper.init({ hooks: false });
+    assert(!fs.existsSync(path.join(proj, '.windsurf')), 'A later plain init keeps the choice');
+    shaper.init({ skip: [], hooks: false });
+    assert(fs.existsSync(path.join(proj, '.windsurf', 'rules', 'leantoken.md')), 'skip=none brings it back');
+    console.log('  ✓ Detected tools can be left out per project, remembered, and undone');
+  } finally {
+    process.chdir(prev.cwd);
+    for (const [k, v] of [['LEANTOKEN_CONFIG_DIR', prev.cfg], ['HOME', prev.h], ['USERPROFILE', prev.u]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+}
+
 module.exports = {
   run() {
     console.log('Testing CognitiveShaper:');
@@ -115,5 +236,9 @@ module.exports = {
     testRulesInit();
     testMultiHostInit();
     testDetection();
+    testOverlap();
+    testTrim();
+    testBashGuardRegistration();
+    testHostChoices();
   }
 };

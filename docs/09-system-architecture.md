@@ -71,6 +71,10 @@ description: "LeanToken modules, data flow, and implementation boundaries."
   2. *Surgical Code Modifications*: No speculative refactoring, no unsolicited dependencies, no mass-reformatting of unaffected lines.
   3. *Evidence-Based Grounding*: Quote exact lines from inspected files; never invent APIs.
 
+- Host choice: `detectHosts` reports what each tool's repo files or home folder suggest; `effectiveHosts` removes the tools the user skipped. A home-folder-only signal is a guess, so a terminal `init` asks once per project (`pendingHosts`, `askHosts`) and `--skip=<hosts>` records the answer. The choices (`skip`, `reviewed`) live in `<config>/hosts/<project hash>.json`, never in the repository. `doctor` reads the same effective list.
+- Duplicates and trimming: `detectOverlap` is a read-only check for the directive in both `./CLAUDE.md` and `~/.claude/CLAUDE.md` (Claude Code loads both); `dedupe` removes one copy only on the user's answer. `src/core/trim.js` scans the newest 200 transcripts for enabled plugins and user-level MCP servers with no trace of use (`detectUnused`, read-only) and `disablePlugins` sets chosen plugins to disabled in `~/.claude/settings.json` after one backup.
+- Opt-in Bash guard: `init --bash-guard=on` writes a flag in the config folder; `hookEvents` then registers a `Bash(cat *)` PreToolUse filter, and `claudePreToolUse` treats a lone `cat <file>` like a whole-file Read.
+
 ### Subsystem 4: Out-of-Band Session Learner (`src/core/learner.js`)
 - Ingestion: Claude Code session files, `~/.claude/projects/<slug>/*.jsonl`, where the slug is the project path with non-alphanumerics replaced by `-`, matched case-insensitively. Parsing lives in `src/core/transcripts.js`. A single `.jsonl` path can also be given.
 - Frequency: automatic at Claude Code session start (background, at most hourly, see the session-start hook) or manual `lean learn`; never inside an agent turn.
@@ -99,6 +103,7 @@ description: "LeanToken modules, data flow, and implementation boundaries."
 - `lean audit` reads the same session files as the learner. It reports model token usage, shell output pruned and not pruned (by reason, using the hook's own `normalizeCommand` and routes), file reads, identical re-reads, large whole-file reads and the most-read files.
 - Context: per-API-call context size (input + cache write + cache read), the share of cache reads from calls above 150k/200k/400k, an upper bound for capping the context, and tool output weighted by re-reads. A tool result is re-read by every later API call until the next compaction. `transcripts.readSession` records `contexts`, `cacheReads`, `epochStarts` and each call's `apiIndex`/`epoch`.
 - `--since=YYYY-MM-DD` filters sessions by modification time (`listTranscripts`), for one project and for `--all`.
+- The context section also lists what loads into every session's starting context on this machine (`startingSources`: memory file sizes as estimated tokens, enabled plugin and user-level MCP server counts), and the read-guard section scores Bash `cat` denies as well as Read denies.
 - It is the source of every savings figure in the README and roadmap.
 
 ---

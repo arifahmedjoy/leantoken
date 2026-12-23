@@ -129,8 +129,10 @@ function doctor(cwd = process.cwd()) {
 
   section = 'AI tools and directives';
   const shaper = new CognitiveShaper();
-  const detected = shaper.detectHosts(cwd, os.homedir());
+  const detected = shaper.effectiveHosts(cwd, os.homedir());
   ok.push(`Detected AI tools: ${Object.entries(detected).map(([k, why]) => `${k} (${why})`).join(', ')}`);
+  const skipped = shaper.loadChoices(cwd).skip;
+  if (skipped.length) ok.push(`Skipped for this project (your choice): ${skipped.join(', ')} (undo: lean init --skip=none)`);
   const home = os.homedir();
   const directiveState = file => {
     const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';

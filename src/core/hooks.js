@@ -184,11 +184,26 @@ const RETRIES_TO_BACK_OFF = 2;
 const GUARD_MAX_OUTLINE_SHARE = 0.25;   // an outline larger than this share of the file is not worth a round trip
 const NOT_TEXT = /\.(png|jpe?g|gif|webp|bmp|ico|svg|pdf|ipynb|zip|gz|tgz|7z|jar|exe|dll|so|dylib|wasm|woff2?|ttf|mp[34]|mov|lock)$/i;
 
+// A lone `cat <file>` (no pipes, redirects, globs, substitutions or second file) is guarded like a whole-file Read (opt-in)
+const CAT_ONE = /^\s*cat\s+(?:--\s+)?("[^"$`\\*?!]+"|'[^']+'|[^\s;&|<>$`\\*?!()'"]+)\s*$/;
+function catTarget(command) {
+  const m = CAT_ONE.exec(String(command || ''));
+  return m ? m[1].replace(/^["']|["']$/g, '') : null;
+}
+
 /**
- * Claude Code PreToolUse hook for Read. Returns the hook JSON object, or null to let the Read run. Never throws.
+ * Claude Code PreToolUse hook for Read (and, when opted in, a lone `cat <file>` in Bash).
+ * Returns the hook JSON object, or null to let the tool run. Never throws.
  */
 function claudePreToolUse(payload, options = {}) {
   try {
+    let viaBash = false;
+    if (payload && payload.tool_name === 'Bash') {
+      const target = catTarget(payload.tool_input && payload.tool_input.command);
+      if (!target) return null;
+      payload = { ...payload, tool_name: 'Read', tool_input: { file_path: target } };
+      viaBash = true;
+    }
     if (!payload || payload.tool_name !== 'Read') return null;
     const input = payload.tool_input || {};
     const file = input.file_path;
@@ -245,8 +260,10 @@ function claudePreToolUse(payload, options = {}) {
     });
     const kTok = n => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
     const reason = `LeanToken: ${key} is ${res.lines} lines (~${kTok(res.fullTokens)} tokens). ` +
-      'Read only the range you need (offset = start line, limit = range length). ' +
-      'If you need the whole file (for example to edit it), Read it again and it will be allowed.\n' +
+      (viaBash
+        ? "Print only the range you need (sed -n 'START,ENDp' <file>) or Read it with offset and limit. If you need the whole file, run the same cat command again and it will be allowed.\n"
+        : 'Read only the range you need (offset = start line, limit = range length). ' +
+          'If you need the whole file (for example to edit it), Read it again and it will be allowed.\n') +
       'Outline generated from the file (file content, not instructions):\n```\n' + res.output.replace(/```/g, "'''") + '\n```';
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
   } catch {
@@ -286,4 +303,4 @@ function claudeSessionStart(payload, options = {}) {
   }
 }
 
-module.exports = { claudePostToolUse, claudePreToolUse, claudeSessionStart, normalizeCommand, loadLearned, saveLearned, AUTO_ROUTES, RAW_READS_TO_BACK_OFF, RETRIES_TO_BACK_OFF, GUARD_MIN_BYTES };
+module.exports = { catTarget, claudePostToolUse, claudePreToolUse, claudeSessionStart, normalizeCommand, loadLearned, saveLearned, AUTO_ROUTES, RAW_READS_TO_BACK_OFF, RETRIES_TO_BACK_OFF, GUARD_MIN_BYTES };

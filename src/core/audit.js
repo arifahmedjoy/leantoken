@@ -24,6 +24,20 @@ function callTarget(c) {
   return one.length > 80 ? `${one.slice(0, 77)}...` : one;
 }
 
+/**
+ * What this machine loads into every session's starting context, read from its own files: the memory files
+ * (token estimate), enabled plugins and user-level MCP servers (counts only: their listings are not measurable here).
+ */
+function startingSources(cwd, home = require('os').homedir()) {
+  const fs = require('fs');
+  const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+  const memory = [path.join(home, '.claude', 'CLAUDE.md'), path.join(cwd, 'CLAUDE.md')]
+    .map(f => { try { return { file: f, tokens: tok(fs.readFileSync(f, 'utf8')) }; } catch { return null; } }).filter(Boolean);
+  const plugins = Object.values(readJson(path.join(home, '.claude', 'settings.json')).enabledPlugins || {}).filter(Boolean).length;
+  const mcp = Object.keys(readJson(path.join(home, '.claude.json')).mcpServers || {}).length;
+  return { memory, plugins, mcp };
+}
+
 /** True when this project or the user-wide Claude Code file already carries the current directive. */
 function directiveCurrent(cwd) {
   const fs = require('fs');
@@ -39,12 +53,23 @@ function directiveCurrent(cwd) {
  * it saves tokens only when the agent then reads a section or never reads the file again.
  */
 function guardOutcome(g, s, c, lines, fileTokens) {
-  const next = s.calls.slice(s.calls.indexOf(c) + 1).find(x => x.name === 'Read' && x.input.file_path === c.input.file_path);
+  // The denied call is a Read, or (opt-in Bash guard) a lone `cat <file>`; the follow-up may use either tool
+  const { catTarget } = require('./hooks');
+  const norm = f => String(f || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  const file = norm(c.name === 'Bash' ? catTarget(c.input.command) : c.input.file_path);
+  const same = f => { const g = norm(f); return !!g && !!file && (g.endsWith(file) || file.endsWith(g)); };
+  const next = s.calls.slice(s.calls.indexOf(c) + 1).find(x => (x.name === 'Read' && same(x.input.file_path)) || (x.name === 'Bash' && file && norm(x.input.command).includes(file)));
   const held = n => COST.write + COST.read * n; // one write, then re-read by every later call
   g.denied++;
   g.fileTokens += fileTokens;
   g.cost += (s.cacheReads[c.apiIndex] || 0) * COST.read + tok(c.output) * held(rereads(s, c));
   if (!next) { g.none++; g.saved += fileTokens * held(rereads(s, c)); return; }
+  if (next.name === 'Bash') { // cat again = needed whole; sed/head/tail = a range
+    if (catTarget(next.input.command)) { g.whole++; return; }
+    g.range++;
+    g.saved += Math.max(0, fileTokens - tok(next.output)) * held(rereads(s, next));
+    return;
+  }
   const { offset, limit } = next.input;
   if (offset == null && limit == null) { g.whole++; return; }
   if (Number(offset || 0) <= 1 && (limit || lines) / lines >= 0.7) { g.nearWhole++; return; }
@@ -128,7 +153,7 @@ function audit(cwd = process.cwd(), options = {}) {
       if (c.isError) r.errors++;
       const t = tok(c.output);
       const rr = rereads(s, c);
-      const deny = c.name === 'Read' ? GUARD_DENY.exec(c.output) : null;
+      const deny = c.name === 'Read' || c.name === 'Bash' ? GUARD_DENY.exec(c.output) : null;
       if (deny) guardOutcome(r.guard, s, c, Number(deny[1]), Math.round(Number(deny[2]) * (deny[3] ? 1000 : 1)));
       const bt = r.toolCost.byTool[c.name] || (r.toolCost.byTool[c.name] = { calls: 0, tokens: 0, weighted: 0 });
       bt.calls++;
@@ -276,6 +301,8 @@ function format(r, cwd = process.cwd()) {
     L('  Context (the largest cost: every call re-reads it)');
     L(`    API calls: ${fmt(cx.calls)}, context avg ${k(cx.avg)}, max ${k(cx.max)} tokens; cache read ${fmt(cx.cacheRead)} tokens`);
     L(`    context at a session's first call (median): ${k(cx.start)} tokens, before any work`);
+    const src = startingSources(process.cwd());
+    L(`    loaded into that start: memory files ${src.memory.map(m => `${m.file.startsWith(process.cwd()) ? './' : '~/.claude/'}CLAUDE.md ~${fmt(m.tokens)}`).join(', ') || 'none'} (estimated tokens); ${src.plugins} enabled plugins and ${src.mcp} user-level MCP servers each add skill, agent and tool listings (not measurable here; disable unused ones with /plugin and /mcp, then compare this line)`);
     L(`    share of cache reads from calls with context over ${CTX_THRESHOLDS.map(t => `${k(t)}: ${p(cx.shareAbove[t])}`).join(' | ')}`);
     L(`    upper bound if context were capped (cache read above the cap): ${CTX_CAPS.map(c => `${k(c)}: ${p(cx.capSavings[c])}`).join(' | ')}`);
     if (cx.topSessions.length) {

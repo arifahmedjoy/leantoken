@@ -146,7 +146,17 @@ function testReadGuard() {
   assert(/L3-3 const rel/.test(outline) && !/L4-4 const two/.test(outline), outline);
   assert.strictEqual(read({ file_path: path.join(cwd, 'missing.js') }, t0), null, 'missing file: fail-open');
   assert.strictEqual(read({ file_path: path.join(cwd, 'shot.png') }, t0), null, 'images untouched');
-  assert.strictEqual(claudePreToolUse({ tool_name: 'Bash', tool_input: { command: 'cat big.js' }, cwd }), null, 'other tools untouched');
+  const bash = (command, st, now) => claudePreToolUse({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd }, { now, statePath: st });
+  for (const cmd of ['ls big.js', 'cat big.js | head', 'cat big.js small.js', 'cat big.js > out.txt', 'cat $(echo big.js)', 'cat *.js', 'sed -n 1,5p big.js']) {
+    assert.strictEqual(bash(cmd, statePath, t0 + 9e6), null, `Bash command left alone: ${cmd}`);
+  }
+  fs.copyFileSync(path.join(cwd, 'big.js'), path.join(cwd, 'big2.js'));
+  const bState = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lean-bstate-')), 'state.json');
+  const denied = bash('cat big2.js', bState, t0);
+  assert(denied && denied.hookSpecificOutput.permissionDecision === 'deny' && /sed -n/.test(denied.hookSpecificOutput.permissionDecisionReason), 'a lone cat of a large file is answered with the outline');
+  assert.strictEqual(bash('cat big2.js', bState, t0 + 1000), null, 'running the same cat again is allowed');
+  assert.strictEqual(bash('cat small.js', bState, t0), null, 'small files are not guarded');
+  assert.strictEqual(require('../src/core/hooks').catTarget('cat -- "my file.js"'), 'my file.js', 'quoted names are parsed');
   assert.strictEqual(claudePreToolUse(null), null, 'fail-open on bad payload');
 
   // A changed file is guarded afresh; an expired retry window guards again

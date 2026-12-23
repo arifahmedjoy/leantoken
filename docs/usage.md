@@ -54,6 +54,22 @@ lean uninstall
   `.gitignore`. If the hook is already installed user-wide
   (`~/.claude/settings.json`), no project copy is installed, and an existing
   project copy is removed: two copies would prune every output twice.
+  - You stay in control of which tools get a file. A tool found by a file in
+    your repository is reliable; one found only because its folder exists in
+    your home directory (for example `~/.codeium/windsurf`) is a guess, since
+    leftovers from an uninstall or from other tools leave the same folder. In a
+    terminal, `init` lists what it found once per project and you enter the
+    numbers to leave out (Enter keeps all). In scripts, `init` prints a notice
+    naming the guessed tools. `--skip=<hosts>` leaves tools out of this
+    project (for example `--skip=windsurf`); the choice is remembered in
+    LeanToken's config folder, not in the repository, and `doctor` shows it.
+    `--skip=none` undoes it. Files LeanToken wrote earlier for a skipped tool
+    are removed, but only when they hold nothing else.
+  - If the directive is in both `./CLAUDE.md` and `~/.claude/CLAUDE.md`,
+    Claude Code loads both and the text is sent twice per session. `init`
+    detects this first and changes nothing unasked: in a terminal it asks which
+    copy to remove (Enter keeps both); in scripts use
+    `--dedupe=project|global|keep`.
   - Re-running upgrades the directive in place (between `leantoken:start/end`
     markers) and keeps the content around it. It also deletes files LeanToken
     created earlier for tools that are no longer used, but only when they hold
@@ -94,6 +110,17 @@ lean uninstall
 - Output colour: human-facing commands use colour only when stdout is a
   terminal. Piped output, which is what agents read, stays plain. `NO_COLOR=1`
   or `--no-color` turns colour off, and `FORCE_COLOR=1` forces it on.
+- `init --bash-guard=on|off` opts in to the read guard for a lone `cat <file>`
+  of a large file (the Read tool is guarded by default). Off by default; the
+  setting is stored in LeanToken's config folder and applied to the Claude Code
+  hook the next time `init` runs. `lean audit` includes these denies in its
+  read-guard net effect, so turn it off if the net is negative.
+- `trim [--disable=<plugin-ids>]` lists enabled plugins and user-level MCP
+  servers that left no trace in your newest 200 sessions. Use is detected from
+  plugin skill/agent/command names and MCP tool names, so hook-only and
+  language-server plugins can look unused: review before disabling. A terminal
+  asks which plugins to disable (Enter changes nothing); a backup is written to
+  `~/.claude/settings.json.leantoken.bak`. MCP servers are only listed.
 - `remove [--only=<hosts>] [--purge]` undoes `init` in this project. Files go
   back to their content before `init`, files LeanToken created are deleted, and
   the hook is removed while your other Claude settings are kept. `--purge`

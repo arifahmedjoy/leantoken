@@ -42,15 +42,28 @@ Quick start (in your project):
   lean uninstall             Remove LeanToken from every project it was set up in
 
 Setup:
-  lean init [--only=<hosts>|--all] [--no-hooks] [--dry-run] [--global]
+  lean init [--only=<hosts>|--all] [--no-hooks] [--dry-run] [--global] [--dedupe=project|global|keep]
                              hosts: claude,agents,gemini,copilot,cursor,windsurf,cline,junie
+                             --dedupe: when ./CLAUDE.md and ~/.claude/CLAUDE.md both hold the directive
+                             (Claude Code loads both), remove it from one; a terminal asks, nothing changes unasked
                              aliases: codex,opencode (agents), antigravity (gemini), vscode (copilot)
+  lean init --skip=<hosts>|none
+                             Leave detected tools out for this project (remembered; none undoes it). A terminal
+                             asks about newly detected tools; a tool found only by its home folder is flagged
+  lean init --bash-guard=on|off
+                             Opt-in: a lone cat <file> of a large file is answered once with its outline
+                             (like the Read guard); lean audit scores it
+  lean init --global         Also runs lean trim in a terminal
   lean init --global --context-cap=<tokens|off>
                              Opt-in: Claude Code compacts at <tokens> (e.g. 200000) instead of near
                              the model's full window (sets CLAUDE_CODE_AUTO_COMPACT_WINDOW)
   lean remove [--only=<hosts>] [--purge] [--global]
                              Undo init in this project; --purge also deletes .lean/
   lean uninstall [--purge]   Undo init everywhere, then prints the command to remove the CLI
+  lean trim [--disable=<plugin-id,...>]
+                             Lists enabled plugins and MCP servers with no use in your newest sessions
+                             (they add listings to every session's starting context). A terminal asks
+                             which plugins to disable; nothing changes unasked; one settings backup is kept
   lean doctor [--fix] [--json]
                              Diagnose Node, PATH, directives, hooks (with a live test run) and project
                              state; --fix runs the suggested lean commands, then checks again
@@ -75,9 +88,10 @@ Colour: on in a terminal only; NO_COLOR=1 or --no-color turns it off, FORCE_COLO
 `));
 }
 
-const COMMANDS = ['init', 'remove', 'uninstall', 'doctor', 'prune', 'hook', 'symbols', 'outline', 'learn', 'audit', 'stats', 'statusline', 'help', '--help', '-h', '--version', '-v'];
+const COMMANDS = ['init', 'trim', 'remove', 'uninstall', 'doctor', 'prune', 'hook', 'symbols', 'outline', 'learn', 'audit', 'stats', 'statusline', 'help', '--help', '-h', '--version', '-v'];
 const FLAGS = {
-  init: ['--only', '--all', '--no-hooks', '--dry-run', '--global', '-g', '--context-cap'],
+  init: ['--only', '--all', '--no-hooks', '--dry-run', '--global', '-g', '--context-cap', '--dedupe', '--bash-guard', '--skip'],
+  trim: ['--disable'],
   remove: ['--only', '--purge', '--global', '-g'],
   uninstall: ['--purge'],
   doctor: ['--fix', '--json', '--report', '--out'],
@@ -123,11 +137,37 @@ switch (command) {
     const dryRun = args.includes('--dry-run');
     const { CognitiveShaper } = require('../src/core/rules');
     const shaper = new CognitiveShaper();
-    const result = shaper.init({ global: isGlobal, dryRun, only: parseOnly(), all: args.includes('--all'), hooks: !args.includes('--no-hooks'),
-      contextCap: (args.find(a => a.startsWith('--context-cap=')) || '').split('=')[1] });
-    if (!result.success) process.exitCode = 1;
-    else if (!isGlobal && !dryRun) require('../src/core/lifecycle').trackProject(process.cwd()); // so `lean uninstall` can find it
-    console.log(paint(result.message));
+    const bg = (args.find(a => a.startsWith('--bash-guard=')) || '').split('=')[1];
+    if (bg && !['on', 'off'].includes(bg)) { console.error('Error: --bash-guard takes on or off.'); process.exit(1); }
+    const dedupeArg = (args.find(a => a.startsWith('--dedupe=')) || '').split('=')[1];
+    if (dedupeArg && !['project', 'global', 'keep'].includes(dedupeArg)) { console.error('Error: --dedupe takes project, global or keep.'); process.exit(1); }
+    const interactive = !dedupeArg && !dryRun && !isGlobal && process.stdin.isTTY && process.stdout.isTTY;
+    const skipArg = (args.find(a => a.startsWith('--skip=')) || '').split('=')[1];
+    const toSkip = skipArg === undefined ? undefined : skipArg === 'none' ? [] : skipArg.split(',').filter(Boolean);
+    const runInit = (skip, reviewed) => {
+      const result = shaper.init({ global: isGlobal, dryRun, only: parseOnly(), all: args.includes('--all'), hooks: !args.includes('--no-hooks'),
+        contextCap: (args.find(a => a.startsWith('--context-cap=')) || '').split('=')[1], bashGuard: (args.find(a => a.startsWith('--bash-guard=')) || '').split('=')[1], skip, reviewed, dedupe: interactive ? 'ask' : dedupeArg });
+      if (!result.success) process.exitCode = 1;
+      else if (!isGlobal && !dryRun) require('../src/core/lifecycle').trackProject(process.cwd()); // so `lean uninstall` can find it
+      console.log(paint(result.message));
+      if (isGlobal && !dryRun && result.success && process.stdin.isTTY && process.stdout.isTTY) {
+        // User-wide setup: also show unused plugins/MCP servers (read-only scan) and let the user choose what to disable
+        require('child_process').spawnSync(process.execPath, [__filename, 'trim'], { stdio: 'inherit' });
+      }
+      const overlap = interactive && result.success ? shaper.detectOverlap() : null;
+      if (overlap) {
+        // Detected first, changed only on the user's answer; Enter keeps both files as they are
+        shaper.askDedupe(overlap).then(scope => {
+          console.log(scope ? (shaper.dedupe(scope, overlap) ? `Removed from the ${scope} file.` : 'Could not remove it.') : 'Kept both.');
+        });
+      }
+    };
+    // Tools found by auto-detection are confirmed with the user once per project (terminal only); a tool found only by
+    // its home folder is the weak case. Scripts keep the old behaviour and get a notice with the --skip flag instead.
+    const askHosts = toSkip === undefined && !dryRun && !isGlobal && !parseOnly() && !args.includes('--all') && process.stdin.isTTY && process.stdout.isTTY;
+    const pending = askHosts ? shaper.pendingHosts(process.cwd(), require('os').homedir()) : [];
+    if (pending.length) shaper.askHosts(pending).then(left => runInit([...shaper.loadChoices(process.cwd()).skip, ...left], pending.map(([k]) => k)));
+    else runInit(toSkip);
     break;
   }
 
@@ -144,6 +184,27 @@ switch (command) {
 
   case 'uninstall': {
     console.log(paint(require('../src/core/lifecycle').uninstall({ purge: args.includes('--purge') }).message));
+    break;
+  }
+
+  case 'trim': {
+    const trim = require('../src/core/trim');
+    const r = trim.detectUnused();
+    const out = [`Scanned ${r.sessions} newest session(s) across projects: ${r.plugins} enabled plugin(s), ${r.servers} user-level MCP server(s).`];
+    out.push(r.unusedPlugins.length ? `No use seen for ${r.unusedPlugins.length} plugin(s):\n${r.unusedPlugins.map((id, i) => `  [${i + 1}] ${id}`).join('\n')}` : 'Every enabled plugin shows use.');
+    if (r.unusedServers.length) out.push(`No use seen for MCP server(s): ${r.unusedServers.join(', ')} (change those with: claude mcp remove <name>)`);
+    out.push('Hook-only and language-server plugins leave no trace by name, so review the list before disabling.');
+    const flag = (args.find(a => a.startsWith('--disable=')) || '').split('=')[1];
+    const done = ids => console.log(ids.length ? `Disabled: ${ids.join(', ')} (backup: ~/.claude/settings.json.leantoken.bak; restart Claude Code to apply)` : 'Nothing changed.');
+    console.log(paint(out.join('\n')));
+    if (flag) done(trim.disablePlugins(flag.split(',').filter(Boolean)));
+    else if (r.unusedPlugins.length && process.stdin.isTTY && process.stdout.isTTY) {
+      const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+      rl.question('Disable which? numbers separated by commas, Enter for none: ', answer => {
+        rl.close();
+        done(trim.disablePlugins(answer.split(',').map(n => r.unusedPlugins[Number(n.trim()) - 1]).filter(Boolean)));
+      });
+    }
     break;
   }
 

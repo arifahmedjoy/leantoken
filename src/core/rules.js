@@ -252,6 +252,56 @@ ${END}
     return found;
   }
 
+  /** Per-project host choices, kept in the user's LeanToken config folder (not in the repo): { skip, reviewed }. */
+  choicesFile(cwd) {
+    const id = require('crypto').createHash('sha1').update(path.resolve(cwd).toLowerCase()).digest('hex').slice(0, 16);
+    return path.join(require('./lifecycle').configDir(), 'hosts', `${id}.json`);
+  }
+
+  loadChoices(cwd) {
+    try {
+      const j = JSON.parse(fs.readFileSync(this.choicesFile(cwd), 'utf8'));
+      const list = x => (Array.isArray(x) ? x.filter(k => typeof k === 'string' && HOSTS[k]) : []);
+      return { skip: list(j.skip), reviewed: list(j.reviewed) };
+    } catch {
+      return { skip: [], reviewed: [] };
+    }
+  }
+
+  saveChoices(cwd, choices) {
+    try {
+      const f = this.choicesFile(cwd);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, JSON.stringify(choices, null, 2) + '\n', 'utf8');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Detected hosts minus the ones the user skipped for this project; AGENTS.md is the fallback when nothing is left. */
+  effectiveHosts(cwd, home, skip = this.loadChoices(cwd).skip) {
+    const kept = Object.fromEntries(Object.entries(this.detectHosts(cwd, home)).filter(([k]) => !skip.includes(k)));
+    if (!Object.keys(kept).length) kept.agents = 'universal fallback';
+    return kept;
+  }
+
+  /** Detected hosts the user has not been asked about yet in this project. */
+  pendingHosts(cwd, home) {
+    const { reviewed } = this.loadChoices(cwd);
+    return Object.entries(this.detectHosts(cwd, home)).filter(([k, why]) => !reviewed.includes(k) && why !== 'universal fallback');
+  }
+
+  /** Ask which detected tools to leave out; resolves the keys to skip (none on Enter or closed input). */
+  askHosts(pending, input = process.stdin, output = process.stdout) {
+    return new Promise(resolve => {
+      const rl = require('readline').createInterface({ input, output });
+      output.write(`\nLeanToken found these AI tools and will write a directive file for each:\n${pending.map(([k, why], i) => `  [${i + 1}] ${HOSTS[k].label} (${why})`).join('\n')}\nNumbers to leave out (e.g. 2,3), Enter for all: `);
+      rl.once('line', answer => { resolve(answer.split(',').map(n => (pending[Number(n.trim()) - 1] || [])[0]).filter(Boolean)); rl.close(); });
+      rl.on('close', () => resolve([]));
+    });
+  }
+
   resolveTargets(isGlobal, keys, cwd = process.cwd(), pick = {}) {
     const base = isGlobal ? os.homedir() : cwd;
     const targets = [];
@@ -284,11 +334,23 @@ ${END}
     return {
       PostToolUse: this.hookGroups(),
       // Whole-file reads of large files get the outline once (the hook skips ranged and small reads itself)
-      PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command, timeout: 10 }] }],
+      // Opt-in (`lean init --bash-guard=on`): a lone `cat <file>` gets the same treatment; the filter keeps other commands from starting Node
+      PreToolUse: [{ matcher: 'Read', hooks: [{ type: 'command', command, timeout: 10 }] },
+        ...(this.bashGuardOn() ? [{ matcher: 'Bash', hooks: [{ type: 'command', if: 'Bash(cat *)', command, timeout: 10 }] }] : [])],
       // Refreshes .lean/MEMORY.md in the background; prints nothing, so no context is added.
       // async: the chat does not wait for Node to start
       SessionStart: [{ hooks: [{ type: 'command', command, timeout: 10, async: true }] }]
     };
+  }
+
+  bashGuardFlag() { return path.join(require('./lifecycle').configDir(), 'bash-guard'); }
+
+  bashGuardOn() { return fs.existsSync(this.bashGuardFlag()); }
+
+  /** 'on' | 'off': record the opt-in in the user's LeanToken config folder (read when hooks are installed). */
+  setBashGuard(mode) {
+    const f = this.bashGuardFlag();
+    if (mode === 'on') { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'on\n', 'utf8'); } else fs.rmSync(f, { force: true });
   }
 
   isOurHook(h) {
@@ -401,6 +463,45 @@ ${END}
   }
 
   /** Remove the directive from a file; delete the file (and empty parent dirs up to base) if nothing else is left. */
+  /**
+   * Read-only check: Claude Code loads ~/.claude/CLAUDE.md and the project CLAUDE.md together, so a
+   * LeanToken block in both is sent twice every session. Returns null unless both files hold one.
+   */
+  detectOverlap(cwd = process.cwd(), home = os.homedir()) {
+    const files = { global: path.join(home, '.claude', 'CLAUDE.md'), project: path.join(cwd, 'CLAUDE.md') };
+    if (path.resolve(files.global) === path.resolve(files.project)) return null;
+    const found = {};
+    for (const [scope, file] of Object.entries(files)) {
+      try {
+        const text = fs.readFileSync(file, 'utf8');
+        const s = text.indexOf(START);
+        const e = text.indexOf(END);
+        if (s === -1 || e < s) return null;
+        found[scope] = { file, tokens: Math.ceil((e + END.length - s) / 3.8) }; // same estimator as pruner.js
+      } catch {
+        return null;
+      }
+    }
+    return found;
+  }
+
+  /** Ask which duplicate to remove; resolves 'project', 'global' or null (keep both, the default on Enter or anything else). */
+  askDedupe(overlap, input = process.stdin, output = process.stdout) {
+    return new Promise(resolve => {
+      const rl = require('readline').createInterface({ input, output });
+      output.write(`\nThe LeanToken directive is in both ./CLAUDE.md and ~/.claude/CLAUDE.md; Claude Code loads both (about ${overlap.project.tokens} tokens sent twice per session).\n  [1] keep both (default)  [2] remove from ./CLAUDE.md  [3] remove from ~/.claude/CLAUDE.md\nChoice: `);
+      rl.once('line', answer => { resolve({ 2: 'project', 3: 'global' }[answer.trim()] || null); rl.close(); }); // resolve first: close resolves null
+      rl.on('close', () => resolve(null)); // input ended without an answer
+    });
+  }
+
+  /** Remove the LeanToken block from the project or the user-wide CLAUDE.md after detectOverlap(). */
+  dedupe(scope, overlap) {
+    const target = overlap && overlap[scope];
+    if (!target) return null;
+    return this.removeFromFile(target.file, '', path.dirname(target.file));
+  }
+
   removeFromFile(file, front, base) {
     if (!fs.existsSync(file)) return null;
     const text = fs.readFileSync(file, 'utf8');
@@ -468,7 +569,15 @@ ${END}
     } else if (options.all) {
       chosen = Object.fromEntries(Object.keys(HOSTS).map(k => [k, 'all']));
     } else {
-      chosen = this.detectHosts(cwd, home);
+      let skip = this.loadChoices(cwd).skip;
+      if (options.skip) {
+        const ex = expandOnly(options.skip);
+        if (ex.unknown.length) return { success: false, modified: [], message: `Error: unknown host(s): ${ex.unknown.join(', ')}. Valid: ${[...Object.keys(HOSTS), ...Object.keys(ALIASES)].join(', ')}` };
+        skip = ex.keys;
+        // Reviewed = what the user was shown and answered about: the skipped ones, plus the tools a terminal prompt listed
+        if (!dryRun) this.saveChoices(cwd, { skip, reviewed: [...new Set([...this.loadChoices(cwd).reviewed, ...skip, ...(options.reviewed || [])])] });
+      }
+      chosen = this.effectiveHosts(cwd, home, skip);
     }
     const auto = !(options.only && options.only.length) && !options.all;
     const targets = this.resolveTargets(isGlobal, Object.keys(chosen), cwd, pick);
@@ -483,6 +592,7 @@ ${END}
       return { success: true, modified: [], message: `[Dry Run] Would configure:\n${lines.join('\n')}\n\nContent:\n${this.buildRules(false)}` };
     }
 
+    if (options.bashGuard === 'on' || options.bashGuard === 'off') this.setBashGuard(options.bashGuard);
     // Hook first: the Claude directive text depends on whether pruning is automatic.
     // A user-wide hook already covers this project: a second, project-level copy would run every prune twice.
     let hookStatus = 'skipped';
@@ -548,8 +658,25 @@ ${END}
     if (capStatus) out.push(`  ${capStatus.startsWith('error') ? '✗' : '✓'} Context cap (CLAUDE_CODE_AUTO_COMPACT_WINDOW): ${capStatus}`);
     else if (options.contextCap != null && !isGlobal) out.push('  ! --context-cap applies user-wide only: run lean init --global --context-cap=<tokens>');
     if (removed.length) out.push(`  ✓ Removed unused LeanToken files: ${removed.join(', ')}`);
+    if (options.bashGuard) out.push(`  ✓ Bash read guard (lone cat <file>): ${options.bashGuard}${hooked ? '' : ' (applies when the Claude Code hook is installed)'}`);
     if (ignored.length) out.push(`  ✓ .gitignore += ${ignored.join(', ')}`);
     if (failed.length) out.push(`  ✗ Could not write: ${failed.join(', ')}`);
+    // Detect first; only change a file when the user chose to (prompt in bin/lean.js, or --dedupe=)
+    const overlap = !isGlobal && chosen.claude ? this.detectOverlap(cwd, home) : null;
+    if (overlap) {
+      const choice = options.dedupe;
+      if (choice === 'project' || choice === 'global') {
+        const done = this.dedupe(choice, overlap);
+        out.push(done ? `  ✓ Removed the duplicate directive from ${choice === 'project' ? rel(overlap.project.file) : '~/.claude/CLAUDE.md'} (about ${overlap[choice].tokens} tokens per session)` : `  ✗ Could not remove the directive from the ${choice} file`);
+      } else if (choice !== 'keep' && choice !== 'ask') {
+        out.push(`  ! The LeanToken directive is in both ${rel(overlap.project.file)} and ~/.claude/CLAUDE.md: Claude Code loads both, about ${overlap.project.tokens} tokens twice per session (estimated at 3.8 characters per token). Keep one: lean init --dedupe=project|global (removes it from that file), or --dedupe=keep to silence this.`);
+      }
+    }
+    if (auto && !isGlobal) {
+      const reviewed = this.loadChoices(cwd).reviewed;
+      const guessed = Object.entries(chosen).filter(([k, why]) => /^installed/.test(why) && !reviewed.includes(k)).map(([k]) => k);
+      if (guessed.length) out.push(`  i ${guessed.join(', ')}: chosen only because the tool's folder exists in your home directory. Not using it? lean init --skip=${guessed.join(',')} (remembered for this project; --skip=none undoes it)`);
+    }
     if (auto) out.push('  i Other tools: lean init --only=<hosts> or --all');
     if (!onPath && Object.keys(chosen).some(k => k !== 'claude' || !hooked)) {
       out.push('  ! `lean` is not on PATH: agents told to run `lean prune` will fail. Install globally (npm i -g) or run `npm link` in the LeanToken repo.');
