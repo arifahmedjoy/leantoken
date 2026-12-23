@@ -65,16 +65,17 @@ svg { display: block; }
   height: 82px;
   align-items: center;
   justify-content: space-between;
+  gap: 28px;
 }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: var(--text-xl); font-weight: 760; letter-spacing: -.8px; }
+.brand { flex: none; display: inline-flex; align-items: center; gap: 10px; font-size: var(--text-xl); font-weight: 760; letter-spacing: -.8px; }
 .brand-mark { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 11px; background: var(--forest); color: var(--green); }
 .brand-mark svg { width: 22px; height: 22px; }
 .brand-light { color: #66736a; font-weight: 550; }
-.nav-links { display: flex; align-items: center; gap: 24px; color: #536159; font-size: var(--text-base); font-weight: 580; }
+.nav-links { display: flex; align-items: center; gap: 18px; color: #536159; font-size: var(--text-base); font-weight: 580; }
 .nav-links a { white-space: nowrap; transition: color .18s ease; }
 .nav-links a:not(.nav-github) { display: inline-flex; min-height: 24px; align-items: center; }
 .nav-links a:hover, .footer-links a:hover { color: #436c24; }
-.nav-github { display: inline-flex; align-items: center; gap: 10px; padding: 10px 15px; border: 1px solid #d8e0d5; border-radius: 9px; color: var(--ink); }
+.nav-github { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid #d8e0d5; border-radius: 9px; color: var(--ink); }
 .nav-github span { color: #7f8e84; font-size: var(--text-base); }
 
 .hero { position: relative; display: grid; min-height: 590px; grid-template-columns: 1fr 1fr; align-items: center; gap: 32px; padding-top: 12px; padding-bottom: 48px; }
@@ -237,7 +238,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .footer-brand .brand-mark { width: 30px; height: 30px; }
 .footer-brand .brand-mark svg { width: 19px; height: 19px; }
 .footer-main > p { margin: 0; color: #56645a; font-size: var(--text-sm); }
-.footer-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px 20px; color: #56645a; font-size: var(--text-sm); font-weight: 650; }
+.footer-links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px 14px; color: #56645a; font-size: var(--text-sm); font-weight: 650; }
 .footer-links a { display: inline-flex; min-height: 24px; align-items: center; white-space: nowrap; }
 .footer-links span { margin-left: 2px; color: #93a095; }
 .footer-bottom { display: flex; justify-content: space-between; padding: 15px 0 18px; border-top: 1px solid #dce4da; color: #56645a; font-size: var(--text-sm); }
