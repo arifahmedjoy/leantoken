@@ -338,6 +338,17 @@ lean doctor</code></pre>
             <summary>What happens to the full command output?</summary>
             <p>When output is actually pruned, the raw output is best-effort saved to <code>.lean/logs/</code> in a per-run file. LeanToken keeps the 20 newest logs.</p>
           </details>
+          <details>
+            <summary>What is planned for the next release?</summary>
+            <p>None of this is in a published npm release yet; v{version} is the current one. <strong>Next release, tool choice:</strong> <code>lean init</code> still auto-detects tools, but a tool found only because its folder exists in your home directory (for example <code>~/.codeium/windsurf</code>) is treated as a guess. In a terminal, init lists the detected tools once per project and you enter numbers to leave out (Enter keeps all); in scripts it prints a notice. <code>lean init --skip=&lt;hosts&gt;|none</code> sets it directly, the choice is remembered per project outside the repository, and <code>lean doctor</code> shows what was skipped.</p>
+            <p><strong>Next release, duplicate directive:</strong> Claude Code loads both <code>~/.claude/CLAUDE.md</code> and the project <code>CLAUDE.md</code>, so a directive in both is sent twice per session. <code>lean init</code> detects this first and changes nothing unasked: a terminal prompt (Enter keeps both) or <code>--dedupe=project|global|keep</code>.</p>
+            <p><strong>Next release, <code>lean trim [--disable=&lt;plugin-ids&gt;]</code>:</strong> lists enabled plugins and user-level MCP servers with no trace of use in the newest 200 sessions, because each one adds listings to every session's starting context. A terminal asks which plugins to disable (Enter changes nothing) and one backup of <code>~/.claude/settings.json</code> is kept; MCP servers are only listed. Hook-only and language-server plugins leave no trace by name, so review before disabling. <code>lean init --global</code> in a terminal also runs it.</p>
+            <p><strong>Next release, audit and read guard:</strong> <code>lean audit</code> also lists what loads into every session's starting context (memory file sizes as estimated tokens, enabled plugin count, user-level MCP server count) and scores an opt-in Bash read guard, <code>lean init --bash-guard=on|off</code>. With the guard on, a lone <code>cat &lt;file&gt;</code> (no pipe, redirect, glob or second file) of a large file is answered once with the file's outline; running the same cat again is allowed. It is off by default, and its net benefit is measured per user with <code>lean audit</code>, not promised.</p>
+          </details>
+          <details>
+            <summary>Are there measured numbers?</summary>
+            <p>Only one user's measurements, not benchmarks or guarantees. From <code>lean audit</code> on the author's machine across 6 Claude Code sessions in December 2026: median context at a session's first call was 181k tokens, and cache reads were 62.0% of input-equivalent cost. In the same setup, the directive duplicated in both <code>CLAUDE.md</code> files was about 302 estimated tokens (3.8 characters per token). Your numbers will differ; <code>lean audit</code> shows yours.</p>
+          </details>
         </div>
       </section>
     </main>
