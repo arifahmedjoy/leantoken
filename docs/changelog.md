@@ -8,6 +8,11 @@ description: What changed in each LeanToken release.
 Every release of [@arifahmedjoy/leantoken](https://www.npmjs.com/package/@arifahmedjoy/leantoken), newest first.
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Check yours with `lean --version`.
 
+## [0.6.1] - 2026-12-23
+
+### Fixed
+- Settings files keep their permissions: `lean trim --disable` and the hook install wrote the new `settings.json` / `settings.local.json` with default permissions, so a private (`0600`) file could become readable by others. The rewritten file now keeps the original's permission bits.
+
 ## [0.6.0] - 2026-12-23
 
 ### Changed
@@ -220,6 +225,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Chec
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
+[0.6.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...v0.6.0
 [0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.5...v0.5.6

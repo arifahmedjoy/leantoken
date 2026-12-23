@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
 ### Fixed
 - Settings files keep their permissions: `lean trim --disable` and the hook install wrote the new `settings.json` / `settings.local.json` with default permissions, so a private (`0600`) file could become readable by others. The rewritten file now keeps the original's permission bits.
 
@@ -222,7 +224,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...v0.6.0
 [0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.5...v0.5.6
