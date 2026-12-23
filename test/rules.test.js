@@ -151,6 +151,7 @@ function testTrim() {
     fs.writeFileSync(settings, JSON.stringify({ model: 'x', enabledPlugins: { 'used-one@m': true, 'idle-one@m': true, 'off@m': false } }));
     fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'my-srv': {}, 'idle-srv': {} } }));
     fs.writeFileSync(path.join(home, '.claude', 'projects', 'p', 's.jsonl'), '{"name":"Skill","input":{"skill":"used-one:thing"}}\n{"name":"mcp__my_srv__tool"}\n');
+    if (process.platform !== 'win32') fs.chmodSync(settings, 0o600);
     const r = trim.detectUnused(home);
     assert.deepStrictEqual(r.unusedPlugins, ['idle-one@m'], 'Only the enabled plugin without a trace is listed');
     assert.deepStrictEqual(r.unusedServers, ['idle-srv'], 'Only the MCP server without a trace is listed');
@@ -159,6 +160,7 @@ function testTrim() {
     const after = JSON.parse(fs.readFileSync(settings, 'utf8'));
     assert(after.enabledPlugins['idle-one@m'] === false && after.enabledPlugins['used-one@m'] === true && after.model === 'x', 'Only the chosen plugin is disabled');
     assert(fs.existsSync(`${settings}.leantoken.bak`), 'A backup is kept');
+    if (process.platform !== 'win32') assert.strictEqual(fs.statSync(settings).mode & 0o777, 0o600, 'A private settings file stays private');
     assert.deepStrictEqual(trim.disablePlugins(['ghost@m'], home), [], 'Unknown ids change nothing');
     console.log('  ✓ trim: unused plugins and MCP servers detected without changes; disabling is explicit and backed up');
   } finally {
@@ -230,6 +232,22 @@ function testHostChoices() {
   }
 }
 
+function testSettingsKeepPermissions() {
+  if (process.platform === 'win32') return; // permission bits are not meaningful there
+  const os = require('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lean-perm-'));
+  try {
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, JSON.stringify({ env: { TOKEN: 'x' } }));
+    fs.chmodSync(file, 0o600);
+    assert.strictEqual(new CognitiveShaper().installClaudeHook(file), 'added');
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600, 'A private settings file stays private after the hook is written');
+    console.log('  ✓ Writing the hook keeps the settings file permissions');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 module.exports = {
   run() {
     console.log('Testing CognitiveShaper:');
@@ -241,5 +259,6 @@ module.exports = {
     testTrim();
     testBashGuardRegistration();
     testHostChoices();
+    testSettingsKeepPermissions();
   }
 };

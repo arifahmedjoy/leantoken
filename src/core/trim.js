@@ -57,7 +57,10 @@ function disablePlugins(ids, home = os.homedir()) {
   if (!fs.existsSync(bak)) fs.copyFileSync(file, bak);
   for (const id of changed) settings.enabledPlugins[id] = false;
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  // The rename replaces the file: create the copy with the original's permission bits (settings may hold tokens in `env`)
+  const mode = fs.statSync(file).mode & 0o777;
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', { encoding: 'utf8', mode, flag: 'wx' });
   fs.renameSync(tmp, file);
   return changed;
 }

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Settings files keep their permissions: `lean trim --disable` and the hook install wrote the new `settings.json` / `settings.local.json` with default permissions, so a private (`0600`) file could become readable by others. The rewritten file now keeps the original's permission bits.
+
 ## [0.6.0] - 2026-12-23
 
 ### Changed

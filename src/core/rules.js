@@ -11,7 +11,11 @@ const fwd = p => p.split(path.sep).join('/');
 /** Write JSON via a temp file and rename, so a crash or a concurrent writer never leaves a half-written settings file. */
 function writeJsonAtomic(file, data) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  // The rename replaces the file: the copy keeps its permission bits (settings may hold tokens in `env`)
+  let mode;
+  try { mode = fs.statSync(file).mode & 0o777; } catch { /* a new file: default permissions */ }
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { encoding: 'utf8', mode, flag: 'wx' });
   // Windows refuses the rename while an editor, watcher or scanner has the file open: retry briefly
   for (let attempt = 1; ; attempt++) {
     try {
