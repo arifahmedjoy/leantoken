@@ -10,6 +10,7 @@ const lifecycleTest = require('./lifecycle.test');
 const auditTest = require('./audit.test');
 const securityTest = require('./security.test');
 const reportTest = require('./report.test');
+const contextTest = require('./context.test');
 
 console.log('════════════════════════════════════════════════════════════');
 console.log(`  Running LeanToken Automated Test Suite (v${require('../package.json').version})`);
@@ -33,6 +34,8 @@ try {
   securityTest.run();
   console.log('');
   reportTest.run();
+  console.log('');
+  contextTest.run();
   console.log('');
   console.log('════════════════════════════════════════════════════════════');
   console.log('  ✓ ALL UNIT & REGRESSION TESTS PASSED (100% SUCCESS)');

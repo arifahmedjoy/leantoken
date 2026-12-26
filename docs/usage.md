@@ -34,6 +34,8 @@ lean symbols src/core/pruner.js
 lean symbols docs/spec.md
 lean audit
 lean audit --since=2026-12-01
+lean audit --fail-on=start-context=150000
+lean read src/a.js src/b.js:parse src/c.js:40-80
 lean learn
 lean stats
 lean remove
@@ -116,8 +118,11 @@ lean uninstall
   hook the next time `init` runs. `lean audit` includes these denies in its
   read-guard net effect, so turn it off if the net is negative.
 - `trim [--disable=<plugin-ids>]` lists enabled plugins and user-level MCP
-  servers that left no trace in your newest 200 sessions. Use is detected from
-  plugin skill/agent/command names and MCP tool names, so hook-only and
+  servers that were never called in your newest 200 sessions, subagents
+  included. It also lists what the newest session loaded and never called: MCP
+  servers from every source (claude.ai connectors and plugins included) and
+  agent types, with estimated token sizes. Use is detected from tool calls and
+  typed `plugin:command` commands, so hook-only and
   language-server plugins can look unused: review before disabling. A terminal
   asks which plugins to disable (Enter changes nothing); a backup is written to
   `~/.claude/settings.json.leantoken.bak`. MCP servers are only listed.
@@ -169,6 +174,11 @@ lean uninstall
   was removed, the original is saved to `.lean/logs/<time>-<command>.log` and
   named in the output's footer. Only the 20 newest logs are kept. Accumulated
   statistics are stored in the project's `.lean/stats.json`.
+- `read <file[:name|:from-to]>...` prints several files in one call. A bare
+  file gives its outline (files under 4 KB are printed whole, as are types
+  with no outline). `file:name` prints the symbols or Markdown headings with
+  that name, `file:40-80` those lines. A target that cannot be read is
+  reported and the exit code is 1; the others are still printed.
 - `symbols <file|directory>` (alias `outline`) extracts lightweight outlines
   for JavaScript and TypeScript, Python, PHP, Java, C#, Go, Rust, Ruby, Kotlin,
   Swift, and C/C++. Every symbol has its line range, and top-level symbols
@@ -196,7 +206,7 @@ lean uninstall
   now. The file is overwritten. Only code and Markdown files inside the
   project get maps, and likely secrets in recorded commands and errors are
   masked.
-- `audit [--sessions=N] [--since=YYYY-MM-DD] [--json]` measures the newest N
+- `audit [--sessions=N] [--since=YYYY-MM-DD] [--json] [--fail-on=name=max,...]` measures the newest N
   (default 20) Claude Code sessions of this project, optionally only those
   modified on or after a date. It reports:
   - model tokens;
@@ -214,7 +224,18 @@ lean uninstall
     context written again instead of read) by idle time before the call;
   - read guard outcomes: what the agent read after each outline (whole file,
     a range of 70%+ of it, a smaller range, nothing) and the net effect, where
-    each deny counts as one extra API call plus the outline.
+    each deny counts as one extra API call plus the outline;
+  - starting context listings: tokens per MCP server, agent listing and skill
+    listing, and which were never called;
+  - subagent usage (not part of the other totals), cost per task (one per
+    typed prompt) and history rewritten after more than an hour idle.
+
+  `--fail-on` exits 1 when a value is above its limit, for scripts:
+  `start-context`, `avg-context` (tokens), `whole-reads` (count),
+  `rewrite-share` (percent of cost) and `unused-listing` (estimated tokens of
+  never-called MCP servers and agent types). With `--json` the results are in
+  `thresholds`. It reads this machine's session files, so it cannot run in a
+  hosted CI job.
 
 - `audit --all [--sessions=N] [--since=YYYY-MM-DD] [--json]` prints one row per Claude Code project
   on this machine (newest N sessions each, default 20): sessions, API calls,

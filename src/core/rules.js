@@ -34,7 +34,7 @@ const LEAN_JS = fwd(path.resolve(__dirname, '..', '..', 'bin', 'lean.js'));
 const HOOK_MARK = 'hook claude';
 // Version of the directive text, not of the package: bump only when the text changes,
 // so a package release does not rewrite instruction files in every repo.
-const DIRECTIVE_VERSION = '0.3.0';
+const DIRECTIVE_VERSION = '0.4.0';
 
 /**
  * Instruction files per AI host. One host may serve several editors:
@@ -135,7 +135,8 @@ function findOnPath(name, env = process.env) {
 const HOOK_PREFIXES = {
   Bash: ['git status', 'git diff', 'ls', 'tree', 'npm', 'pnpm', 'yarn', 'bun', 'npx', 'bunx', 'pytest', 'vitest', 'jest', 'phpunit', 'rspec',
     'python -m', 'python3 -m', 'go test', 'go build', 'cargo', 'dotnet', 'gradle', 'gradlew', './gradlew', 'mvn', './mvnw', 'make', 'cmake',
-    'tsc', 'pip', 'pip3', 'uv', 'docker build', 'docker compose', 'composer', 'bundle', 'deno test', 'mix test', 'swift build'],
+    'tsc', 'pip', 'pip3', 'uv', 'docker build', 'docker compose', 'composer', 'bundle', 'deno test', 'mix test', 'swift build',
+    'git -C', 'git --no-pager', 'timeout', 'php artisan test', 'vendor/bin/phpunit', './vendor/bin/phpunit'],
   PowerShell: ['git status', 'git diff', 'ls', 'dir', 'tree', 'npm', 'pnpm', 'yarn', 'npx', 'pytest', 'python -m', 'py -m', 'go test', 'go build',
     'cargo', 'dotnet', 'gradle', './gradlew', '.\\gradlew', 'mvn', 'pip', 'uv', 'docker build', 'docker compose']
 };
@@ -173,6 +174,7 @@ ${START}
 - File over ~300 lines: run \`lean symbols <file>\` first (Markdown: headings with line ranges; code: signatures), then read only the range you need.
 - Use the file maps in \`.lean/MEMORY.md\` when it exists. Do not re-read unchanged files already in context.
 - Keep search output small: specific patterns, \`grep -l\`, \`head\`.
+- Several files or one function: \`lean read a.js b.js:funcName c.js:40-80\`, not chained \`cat\`/\`sed\`.
 
 ## 5. Shell Output
 ${shell}
@@ -266,7 +268,7 @@ ${END}
     try {
       const j = JSON.parse(fs.readFileSync(this.choicesFile(cwd), 'utf8'));
       const list = x => (Array.isArray(x) ? x.filter(k => typeof k === 'string' && HOSTS[k]) : []);
-      return { skip: list(j.skip), reviewed: list(j.reviewed) };
+      return { skip: list(j.skip), reviewed: list(j.reviewed), ...(j.dedupe === 'keep' ? { dedupe: 'keep' } : {}) };
     } catch {
       return { skip: [], reviewed: [] };
     }
@@ -579,7 +581,7 @@ ${END}
         if (ex.unknown.length) return { success: false, modified: [], message: `Error: unknown host(s): ${ex.unknown.join(', ')}. Valid: ${[...Object.keys(HOSTS), ...Object.keys(ALIASES)].join(', ')}` };
         skip = ex.keys;
         // Reviewed = what the user was shown and answered about: the skipped ones, plus the tools a terminal prompt listed
-        if (!dryRun) this.saveChoices(cwd, { skip, reviewed: [...new Set([...this.loadChoices(cwd).reviewed, ...skip, ...(options.reviewed || [])])] });
+        if (!dryRun) this.saveChoices(cwd, { ...this.loadChoices(cwd), skip, reviewed: [...new Set([...this.loadChoices(cwd).reviewed, ...skip, ...(options.reviewed || [])])] });
       }
       chosen = this.effectiveHosts(cwd, home, skip);
     }
@@ -668,7 +670,8 @@ ${END}
     // Detect first; only change a file when the user chose to (prompt in bin/lean.js, or --dedupe=)
     const overlap = !isGlobal && chosen.claude ? this.detectOverlap(cwd, home) : null;
     if (overlap) {
-      const choice = options.dedupe;
+      const choice = options.dedupe || this.loadChoices(cwd).dedupe;
+      if (choice === 'keep' && !dryRun) this.saveChoices(cwd, { ...this.loadChoices(cwd), dedupe: 'keep' });
       if (choice === 'project' || choice === 'global') {
         const done = this.dedupe(choice, overlap);
         out.push(done ? `  ✓ Removed the duplicate directive from ${choice === 'project' ? rel(overlap.project.file) : '~/.claude/CLAUDE.md'} (about ${overlap[choice].tokens} tokens per session)` : `  ✗ Could not remove the directive from the ${choice} file`);

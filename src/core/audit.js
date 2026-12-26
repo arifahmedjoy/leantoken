@@ -1,5 +1,7 @@
 const path = require('path');
-const { listTranscripts, readSession, rereads, fileReads, normalizeFile, projectsRoot } = require('./transcripts');
+const { listTranscripts, readSession, rereads, fileReads, normalizeFile, projectsRoot, subagentFiles, subagentUsage } = require('./transcripts');
+const { newestListings, scanUsage, summarize } = require('./context');
+const { recentTranscripts } = require('./trim');
 const { normalizeCommand, AUTO_ROUTES } = require('./hooks');
 const { CommandPruner } = require('./pruner');
 
@@ -106,8 +108,18 @@ function audit(cwd = process.cwd(), options = {}) {
     // Cache rewrites in the middle of a session (most of the context written again instead of read), by idle time before the call
     cacheMiss: { calls: 0, written: 0, extra: 0, idle: { over60: 0, mid: 0, under5: 0 } },
     // What the agent did after the read guard answered a whole-file read with an outline
-    guard: { denied: 0, fileTokens: 0, whole: 0, nearWhole: 0, range: 0, none: 0, cost: 0, saved: 0 }
+    guard: { denied: 0, fileTokens: 0, whole: 0, nearWhole: 0, range: 0, none: 0, cost: 0, saved: 0 },
+    // Subagents run their own API calls, outside every total above
+    subagents: { files: 0, calls: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0, cost: 0 },
+    // One task per typed prompt: the API calls until the next one
+    tasks: { count: 0, medianCost: 0, top3Share: 0 },
+    // History written again after more than an hour idle, beyond what a new session would have written
+    idleRewrite: { calls: 0, tokens: 0, extra: 0 },
+    leanRead: { calls: 0, tokens: 0 },
+    listing: null // what fills the starting context (context.js)
   };
+  const taskCosts = [];
+  const seenSub = new Set();
   const ctxSum = { total: 0, above: Object.fromEntries(CTX_THRESHOLDS.map(t => [t, 0])), capped: Object.fromEntries(CTX_CAPS.map(t => [t, 0])) };
   const sessionsCtx = [];
   const starts = [];
@@ -125,6 +137,21 @@ function audit(cwd = process.cwd(), options = {}) {
     let sRead = 0;
     let sMax = 0;
     if (s.contexts.length) starts.push(s.contexts[0]);
+    for (const sub of subagentFiles(file)) {
+      const u = subagentUsage(sub, seenSub);
+      if (!u.calls) continue;
+      r.subagents.files++;
+      for (const k of ['calls', 'input', 'cacheWrite', 'cacheRead', 'output']) r.subagents[k] += u[k];
+    }
+    s.promptStarts.forEach((from, i) => {
+      const to = s.promptStarts[i + 1] ?? s.contexts.length;
+      let cost = 0;
+      for (let j = from; j < to; j++) {
+        cost += s.cacheReads[j] * COST.read + s.cacheWrites[j] * COST.write + s.outputs[j] * COST.output +
+          (s.contexts[j] - s.cacheReads[j] - s.cacheWrites[j]);
+      }
+      if (to > from) taskCosts.push(cost);
+    });
     const epochFirst = new Set([0, ...s.epochStarts]); // first call of a session or after a compaction: the write is expected
     s.contexts.forEach((ctx, i) => {
       const cr = s.cacheReads[i];
@@ -136,6 +163,12 @@ function audit(cwd = process.cwd(), options = {}) {
         m.written += cw;
         m.extra += cw * (COST.write - COST.read);
         m.idle[idle > 60 ? 'over60' : idle >= 5 ? 'mid' : 'under5']++;
+        if (idle > 60) {
+          const excess = Math.max(0, cw - s.contexts[0]);
+          r.idleRewrite.calls++;
+          r.idleRewrite.tokens += excess;
+          r.idleRewrite.extra += excess * COST.write;
+        }
       }
       r.context.calls++;
       ctxSum.total += ctx;
@@ -196,6 +229,7 @@ function audit(cwd = process.cwd(), options = {}) {
       if (c.name !== 'Bash' && c.name !== 'PowerShell') continue;
       r.shellCalls++;
       r.shellTokens += t;
+      if (/(^|[;&|]\s*)lean(\.js)?\s+read\s/.test(c.input.command || '')) { r.leanRead.calls++; r.leanRead.tokens += t; }
       const footer = FOOTER.exec(c.output);
       if (footer) {
         const pct = Number(footer[1]) / 100;
@@ -223,7 +257,42 @@ function audit(cwd = process.cwd(), options = {}) {
   for (const t of CTX_THRESHOLDS) r.context.shareAbove[t] = cr ? ctxSum.above[t] / cr : 0;
   for (const cap of CTX_CAPS) r.context.capSavings[cap] = cr ? ctxSum.capped[cap] / cr : 0;
   r.context.topSessions = sessionsCtx.filter(x => x.calls).sort((a, b) => b.cacheRead - a.cacheRead).slice(0, 3);
+  r.subagents.cost = inputEquivalent(r.subagents);
+  if (taskCosts.length) {
+    taskCosts.sort((a, b) => b - a);
+    const total = taskCosts.reduce((a, b) => a + b, 0);
+    r.tasks = { count: taskCosts.length, medianCost: taskCosts[Math.floor(taskCosts.length / 2)], top3Share: total ? taskCosts.slice(0, 3).reduce((a, b) => a + b, 0) / total : 0 };
+  }
+  // Skipped for --all rows: it reads many files
+  if (options.listing !== false) {
+    const listings = newestListings(files);
+    if (listings) {
+      const recent = recentTranscripts(options.home);
+      const seen = recent.concat(...recent.map(subagentFiles), files);
+      r.listing = summarize(listings, scanUsage([...new Set(seen)]));
+    }
+  }
   return r;
+}
+
+// Metrics for `lean audit --fail-on=name=max`: fail a script or CI job when a number goes above its limit
+const METRICS = {
+  'start-context': r => r.context.start,
+  'avg-context': r => r.context.avg,
+  'whole-reads': r => r.reads.wholeLarge,
+  'rewrite-share': r => { const eq = inputEquivalent(r.usage); return eq ? (r.cacheMiss.extra / eq) * 100 : 0; },
+  'unused-listing': r => (r.listing ? r.listing.unusedServerTokens + r.listing.agents.unusedTokens : 0)
+};
+
+/** Parse "name=max,..." and check it against a report. Throws on a bad name or number. */
+function checkThresholds(report, spec) {
+  return String(spec).split(',').filter(Boolean).map(part => {
+    const [name, raw] = part.split('=');
+    const max = Number(raw);
+    if (!METRICS[name] || raw === undefined || raw === '' || !Number.isFinite(max)) throw new Error(`--fail-on takes name=number with a name of: ${Object.keys(METRICS).join(', ')}`);
+    const value = Math.round(METRICS[name](report) * 10) / 10;
+    return { name, max, value, ok: value <= max };
+  });
 }
 
 const fmt = n => n.toLocaleString();
@@ -244,17 +313,17 @@ function auditAll(options = {}) {
       files = fs.readdirSync(dir).filter(n => n.endsWith('.jsonl')).map(n => path.join(dir, n))
         .map(f => ({ f, t: fs.statSync(f).mtimeMs })).filter(x => x.t >= (options.since || 0)).sort((a, b) => b.t - a.t).slice(0, options.sessions || 20).map(x => x.f);
     } catch { continue; }
-    const r = files.length ? audit(options.cwd || process.cwd(), { files }) : null;
+    const r = files.length ? audit(options.cwd || process.cwd(), { files, listing: false }) : null;
     if (!r || !r.sessions) continue;
     rows.push({
       project: name, sessions: r.sessions, calls: r.context.calls, cost: inputEquivalent(r.usage), startContext: r.context.start,
       shareAbove200k: r.context.shareAbove[200000], shellTokens: r.shellTokens, prunedTokens: r.pruned.savedTokens,
-      readTokens: r.reads.tokens, cacheRewriteCost: r.cacheMiss.extra, guardDenied: r.guard.denied, guardWhole: r.guard.whole
+      readTokens: r.reads.tokens, subagentCost: r.subagents.cost, cacheRewriteCost: r.cacheMiss.extra, guardDenied: r.guard.denied, guardWhole: r.guard.whole
     });
   }
   rows.sort((a, b) => b.cost - a.cost);
   const sum = k => rows.reduce((a, x) => a + x[k], 0);
-  const total = { sessions: sum('sessions'), calls: sum('calls'), cost: sum('cost'), shellTokens: sum('shellTokens'), prunedTokens: sum('prunedTokens'), readTokens: sum('readTokens'), cacheRewriteCost: sum('cacheRewriteCost'), guardDenied: sum('guardDenied'), guardWhole: sum('guardWhole') };
+  const total = { sessions: sum('sessions'), calls: sum('calls'), cost: sum('cost'), shellTokens: sum('shellTokens'), prunedTokens: sum('prunedTokens'), readTokens: sum('readTokens'), cacheRewriteCost: sum('cacheRewriteCost'), guardDenied: sum('guardDenied'), guardWhole: sum('guardWhole'), subagentCost: sum('subagentCost') };
   return { projects: rows, total };
 }
 
@@ -272,7 +341,8 @@ function formatAll(a) {
     lines.push(`  ${x.project.slice(0, 42).padEnd(44)}${String(x.sessions).padStart(5)}${fmt(x.calls).padStart(7)}${M(x.cost).padStart(9)}${pct(x.cost, t.cost).padStart(7)}` +
       `${`${Math.round(x.startContext / 1000)}k`.padStart(7)}${pct(x.shareAbove200k, 1).padStart(7)}${`${Math.round(x.shellTokens / 1000)}k`.padStart(8)}${fmt(x.prunedTokens).padStart(8)}${pct(x.cacheRewriteCost, x.cost).padStart(8)}`);
   }
-  lines.push('', `  shell output ~${fmt(t.shellTokens)} tokens, pruned ~${fmt(t.prunedTokens)} saved (${pct(t.prunedTokens, t.shellTokens + t.prunedTokens)}); file reads ~${fmt(t.readTokens)} tokens`,
+  lines.push('', `  subagents (not in the cost column): ${M(t.subagentCost)} more input-equivalent tokens, ${pct(t.subagentCost, t.cost)} on top`,
+    `  shell output ~${fmt(t.shellTokens)} tokens, pruned ~${fmt(t.prunedTokens)} saved (${pct(t.prunedTokens, t.shellTokens + t.prunedTokens)}); file reads ~${fmt(t.readTokens)} tokens`,
     `  mid-session cache rewrites: ${pct(t.cacheRewriteCost, t.cost)} of cost | read guard: ${fmt(t.guardDenied)} denied, ${fmt(t.guardWhole)} followed by a whole-file read`,
     '  start = median context at a session\'s first call; >200k = share of cache reads from calls above 200k context; rewrite = cache rewrite cost / project cost.',
     '  Run `lean audit` inside a project for its full report.');
@@ -301,8 +371,8 @@ function format(r, cwd = process.cwd()) {
     L('  Context (the largest cost: every call re-reads it)');
     L(`    API calls: ${fmt(cx.calls)}, context avg ${k(cx.avg)}, max ${k(cx.max)} tokens; cache read ${fmt(cx.cacheRead)} tokens`);
     L(`    context at a session's first call (median): ${k(cx.start)} tokens, before any work`);
-    const src = startingSources(process.cwd());
-    L(`    loaded into that start: memory files ${src.memory.map(m => `${m.file.startsWith(process.cwd()) ? './' : '~/.claude/'}CLAUDE.md ~${fmt(m.tokens)}`).join(', ') || 'none'} (estimated tokens); ${src.plugins} enabled plugins and ${src.mcp} user-level MCP servers each add skill, agent and tool listings (not measurable here; disable unused ones with /plugin and /mcp, then compare this line)`);
+    const src = startingSources(cwd);
+    L(`    loaded into that start: memory files ${src.memory.map(m => `${m.file.startsWith(cwd) ? './' : '~/.claude/'}CLAUDE.md ~${fmt(m.tokens)}`).join(', ') || 'none'} (estimated tokens); ${src.plugins} enabled plugins and ${src.mcp} user-level MCP servers`);
     L(`    share of cache reads from calls with context over ${CTX_THRESHOLDS.map(t => `${k(t)}: ${p(cx.shareAbove[t])}`).join(' | ')}`);
     L(`    upper bound if context were capped (cache read above the cap): ${CTX_CAPS.map(c => `${k(c)}: ${p(cx.capSavings[c])}`).join(' | ')}`);
     if (cx.topSessions.length) {
@@ -329,6 +399,28 @@ function format(r, cwd = process.cwd()) {
     L(`      idle before the call: over 60 min ${m.idle.over60} | 5-60 min ${m.idle.mid} | under 5 min ${m.idle.under5}`);
     L('');
   }
+  const li = r.listing;
+  if (li) {
+    L('  Starting context listings (newest session that records them; estimated tokens; used = called in the 200 newest sessions)');
+    L(`    MCP servers: ${li.servers.length}, ~${fmt(li.servers.reduce((n, x) => n + x.tokens, 0))} tok of tool names and instructions; never used: ${li.unusedServers}, ~${fmt(li.unusedServerTokens)} tok`);
+    for (const x of li.servers.filter(y => !y.used).slice(0, 8)) L(`      ~${fmt(x.tokens).padStart(6)} tok  ${x.server} (${x.tools} tools; ${x.remove})`);
+    L(`    agent types: ${li.agents.types}, ~${fmt(li.agents.tokens)} tok; never used: ${li.agents.unused}, ~${fmt(li.agents.unusedTokens)} tok`);
+    L(`    skills: ${li.skills.count}, ~${fmt(li.skills.tokens)} tok | built-in deferred tool names ~${fmt(li.builtInToolTokens)} tok`);
+    L('');
+  }
+  if (r.subagents.files) {
+    const sa = r.subagents;
+    L('  Subagents (their own API calls, not in the totals above)');
+    L(`    ${fmt(sa.files)} subagent(s), ${fmt(sa.calls)} API calls: cache write ${fmt(sa.cacheWrite)} | cache read ${fmt(sa.cacheRead)} | output ${fmt(sa.output)}`);
+    L(`    ~${fmt(Math.round(sa.cost))} input-equivalent tokens, ${pct(sa.cost, inputEquivalent(r.usage))} on top of the main sessions`);
+    L('');
+  }
+  if (r.tasks.count) {
+    L('  Tasks (one per typed prompt, input-equivalent tokens)');
+    L(`    ${fmt(r.tasks.count)} tasks, median ~${fmt(Math.round(r.tasks.medianCost))}; the 3 costliest are ${p(r.tasks.top3Share)} of task cost`);
+    if (r.idleRewrite.calls) L(`    after over 60 min idle, ${fmt(r.idleRewrite.calls)} call(s) wrote ~${fmt(r.idleRewrite.tokens)} tokens of history beyond a new session's start: ~${fmt(Math.round(r.idleRewrite.extra))} input-equivalent`);
+    L('');
+  }
   const g = r.guard;
   if (g.denied) {
     L('  Read guard (whole-file reads answered with an outline)');
@@ -351,6 +443,7 @@ function format(r, cwd = process.cwd()) {
   L('');
   L('  File reads (the largest lever: content is never pruned, only read less)');
   L(`    reads: ${fmt(r.reads.total)}, ~${fmt(r.reads.tokens)} tokens`);
+  if (r.leanRead.calls) L(`    lean read: ${fmt(r.leanRead.calls)} calls, ~${fmt(r.leanRead.tokens)} tokens`);
   L(`    identical re-reads before any compaction: ${fmt(r.reads.repeated)} (~${fmt(r.reads.repeatedTokens)} tokens)`);
   L(`    whole-file reads over ${LARGE_READ / 1000}k chars: ${fmt(r.reads.wholeLarge)} (~${fmt(r.reads.wholeLargeTokens)} tokens): use \`lean symbols <file>\`, then read one range`);
   const hot = Object.entries(r.reads.files).filter(([, e]) => e.reads >= 3).sort((a, b) => b[1].tokens - a[1].tokens).slice(0, 10);
@@ -376,4 +469,4 @@ function format(r, cwd = process.cwd()) {
   return lines.join('\n');
 }
 
-module.exports = { audit, format, auditAll, formatAll };
+module.exports = { audit, format, auditAll, formatAll, checkThresholds };

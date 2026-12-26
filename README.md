@@ -35,7 +35,7 @@ From `lean audit` on a real project (8 Claude Code sessions, Nov 2026, LeanToken
 
 - **Shell output: ~100k tokens. Hook pruning saved ~300 (0.3%).** 92% of it came from chained `cd … && cat … && grep …` reads of documentation: content, not noise. Pruning it would make agents re-read.
 - **Whole-file reads of large docs: ~39k tokens.** One 50 KB spec was read 61 times (up to 24 times in one session). Its `lean symbols` map is 738 tokens instead of ~13.6k.
-- **Hook cost**: ~25 ms per call on top of Node.js start-up (~130–200 ms on the test machines), and only for commands the pruner can shrink (`npm run benchmark`).
+- **Hook cost**: 2–57 ms per call on top of Node.js start-up (~75–200 ms) across benchmark runs on the test machines, and only for commands the pruner can shrink (`npm run benchmark`).
 
 So 0.3 targets reads first. Run `lean audit` in your own project to see where your tokens go.
 
@@ -98,7 +98,9 @@ lean doctor --report   # a report safe to post in a public issue (no paths, name
 
 ```sh
 lean symbols docs/spec.md   # section map with line ranges; read only what you need
-lean audit                  # where this project's tokens went in real sessions
+lean audit                  # where this project's tokens went, and which MCP servers and agents are never used
+lean trim                   # list unused plugins, connectors and agents
+lean read a.js b.js:parse   # several outlines, or one function, in one call
 lean learn                  # refresh .lean/MEMORY.md now (Claude Code's hook also does it at session start)
 lean stats                  # what the hook has pruned so far
 ```

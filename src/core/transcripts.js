@@ -66,7 +66,9 @@ function readSession(file) {
   const cacheReads = [];
   const cacheWrites = [];
   const times = []; // ms, parallel to contexts
+  const outputs = []; // output tokens, parallel to contexts
   const epochStarts = [0];
+  const promptStarts = []; // index of the first API call after each typed prompt
   let compactions = 0;
   let first = null;
   let last = null;
@@ -91,7 +93,9 @@ function readSession(file) {
       cacheReads.push(u.cache_read_input_tokens || 0);
       cacheWrites.push(u.cache_creation_input_tokens || 0);
       times.push(Date.parse(o.timestamp) || 0);
+      outputs.push(u.output_tokens || 0);
     }
+    if (o.type === 'user' && !o.isSidechain && !o.isMeta && !o.isCompactSummary && isPrompt(m.content)) promptStarts.push(contexts.length);
     if (!Array.isArray(m.content)) continue;
     for (const b of m.content) {
       if (!b || typeof b !== 'object') continue;
@@ -108,7 +112,49 @@ function readSession(file) {
       }
     }
   }
-  return { file, id: path.basename(file, '.jsonl'), calls, usage, compactions, first, last, contexts, cacheReads, cacheWrites, times, epochStarts };
+  return { file, id: path.basename(file, '.jsonl'), calls, usage, compactions, first, last, contexts, cacheReads, cacheWrites, times, epochStarts, outputs, promptStarts };
+}
+
+/** A message the user typed, not a tool result. */
+function isPrompt(content) {
+  if (typeof content === 'string') return content.length > 0;
+  return Array.isArray(content) && content.some(b => b && b.type === 'text') && !content.some(b => b && b.type === 'tool_result');
+}
+
+/** Session files of the subagents of one session: <dir>/<session-id>/subagents/**.jsonl. */
+function subagentFiles(sessionFile) {
+  const out = [];
+  const walk = dir => {
+    let entries = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.jsonl')) out.push(p);
+    }
+  };
+  walk(path.join(sessionFile.replace(/\.jsonl$/, ''), 'subagents'));
+  return out;
+}
+
+/** Measured API usage of one subagent file, each message counted once across `seen`. */
+function subagentUsage(file, seen = new Set()) {
+  const usage = { calls: 0, input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return usage; }
+  for (const line of text.split('\n')) {
+    if (!line.includes('"usage"')) continue;
+    let m;
+    try { m = JSON.parse(line).message; } catch { continue; }
+    if (!m || !m.usage || seen.has(m.id)) continue;
+    seen.add(m.id);
+    usage.calls++;
+    usage.input += m.usage.input_tokens || 0;
+    usage.cacheWrite += m.usage.cache_creation_input_tokens || 0;
+    usage.cacheRead += m.usage.cache_read_input_tokens || 0;
+    usage.output += m.usage.output_tokens || 0;
+  }
+  return usage;
 }
 
 /**
@@ -153,4 +199,4 @@ function normalizeFile(file, cwd) {
   return f;
 }
 
-module.exports = { projectsRoot, projectSlug, projectTranscriptDir, listTranscripts, readSession, rereads, fileReads, normalizeFile };
+module.exports = { projectsRoot, projectSlug, projectTranscriptDir, listTranscripts, readSession, rereads, fileReads, normalizeFile, subagentFiles, subagentUsage };

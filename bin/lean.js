@@ -61,7 +61,8 @@ Setup:
                              Undo init in this project; --purge also deletes .lean/
   lean uninstall [--purge]   Undo init everywhere, then prints the command to remove the CLI
   lean trim [--disable=<plugin-id,...>]
-                             Lists enabled plugins and MCP servers with no use in your newest sessions
+                             Lists enabled plugins, MCP servers (connectors included) and agent types with no
+                             use in your newest sessions
                              (they add listings to every session's starting context). A terminal asks
                              which plugins to disable; nothing changes unasked; one settings backup is kept
   lean doctor [--fix] [--json]
@@ -73,12 +74,16 @@ Setup:
 
 Daily use:
   lean prune <command...>    Run a command and prune its output (raw log kept in .lean/logs/)
+  lean read <file[:name|:from-to]>...
+                             Several outlines in one call; with :name or :from-to, only those lines
   lean symbols <file|dir>    Signatures (code) or headings (Markdown), each with its line range
   lean outline <file|dir>    Same as symbols
   lean learn [transcript]    Map hot files and failing commands from Claude Code sessions into .lean/MEMORY.md
                              (the Claude Code hook also refreshes it at session start)
-  lean audit [--sessions=N] [--since=YYYY-MM-DD]
-                             Measure real sessions: what was pruned, what was skipped and why, repeated reads
+  lean audit [--sessions=N] [--since=YYYY-MM-DD] [--json] [--fail-on=name=max,...]
+                             Measure real sessions: starting context (unused MCP servers and agents), pruning,
+                             reads, subagents, tasks. --fail-on exits 1 above a limit (start-context, avg-context,
+                             whole-reads, rewrite-share, unused-listing)
   lean audit --all           One row per Claude Code project on this machine: cost, start context, shell, cache rewrites
   lean stats | statusline    Measured pruning counters for this project
   lean --version | help
@@ -88,14 +93,14 @@ Colour: on in a terminal only; NO_COLOR=1 or --no-color turns it off, FORCE_COLO
 `));
 }
 
-const COMMANDS = ['init', 'trim', 'remove', 'uninstall', 'doctor', 'prune', 'hook', 'symbols', 'outline', 'learn', 'audit', 'stats', 'statusline', 'help', '--help', '-h', '--version', '-v'];
+const COMMANDS = ['init', 'trim', 'remove', 'uninstall', 'doctor', 'prune', 'hook', 'read', 'symbols', 'outline', 'learn', 'audit', 'stats', 'statusline', 'help', '--help', '-h', '--version', '-v'];
 const FLAGS = {
   init: ['--only', '--all', '--no-hooks', '--dry-run', '--global', '-g', '--context-cap', '--dedupe', '--bash-guard', '--skip'],
   trim: ['--disable'],
   remove: ['--only', '--purge', '--global', '-g'],
   uninstall: ['--purge'],
   doctor: ['--fix', '--json', '--report', '--out'],
-  audit: ['--sessions', '--all', '--json', '--since']
+  audit: ['--sessions', '--all', '--json', '--since', '--fail-on']
 };
 const GLOBAL_FLAGS = ['--no-color', '--help', '-h'];
 
@@ -154,10 +159,11 @@ switch (command) {
         // User-wide setup: also show unused plugins/MCP servers (read-only scan) and let the user choose what to disable
         require('child_process').spawnSync(process.execPath, [__filename, 'trim'], { stdio: 'inherit' });
       }
-      const overlap = interactive && result.success ? shaper.detectOverlap() : null;
+      const overlap = interactive && result.success && shaper.loadChoices(process.cwd()).dedupe !== 'keep' ? shaper.detectOverlap() : null;
       if (overlap) {
         // Detected first, changed only on the user's answer; Enter keeps both files as they are
         shaper.askDedupe(overlap).then(scope => {
+          if (!scope) shaper.saveChoices(process.cwd(), { ...shaper.loadChoices(process.cwd()), dedupe: 'keep' });
           console.log(scope ? (shaper.dedupe(scope, overlap) ? `Removed from the ${scope} file.` : 'Could not remove it.') : 'Kept both.');
         });
       }
@@ -196,6 +202,12 @@ switch (command) {
     out.push('Hook-only and language-server plugins leave no trace by name, so review the list before disabling.');
     const flag = (args.find(a => a.startsWith('--disable=')) || '').split('=')[1];
     const done = ids => console.log(ids.length ? `Disabled: ${ids.join(', ')} (backup: ~/.claude/settings.json.leantoken.bak; restart Claude Code to apply)` : 'Nothing changed.');
+    const li = r.listing;
+    if (li) {
+      const idle = li.servers.filter(x => !x.used);
+      if (idle.length) out.push(`Loaded into the newest session and never called: ${idle.length} MCP server(s), ~${li.unusedServerTokens.toLocaleString()} tokens (estimated):\n${idle.map(x => `  ~${String(x.tokens).padStart(6)} tok  ${x.server} (${x.remove})`).join('\n')}`);
+      if (li.agents.unused) out.push(`Agent types never called: ${li.agents.unused} of ${li.agents.types}, ~${li.agents.unusedTokens.toLocaleString()} tokens (remove the plugin or the files in ~/.claude/agents that add them).`);
+    }
     console.log(paint(out.join('\n')));
     if (flag) done(trim.disablePlugins(flag.split(',').filter(Boolean)));
     else if (r.unusedPlugins.length && process.stdin.isTTY && process.stdout.isTTY) {
@@ -340,6 +352,18 @@ switch (command) {
     break;
   }
 
+  case 'read': {
+    const targets = args.slice(1).filter(a => !a.startsWith('--'));
+    if (!targets.length) {
+      console.error('Error: specify files (e.g. lean read src/a.js src/b.js:funcName src/c.js:40-80)');
+      process.exit(1);
+    }
+    const r = require('../src/core/reader').read(targets);
+    console.log(r.output);
+    if (r.failed) process.exitCode = 1;
+    break;
+  }
+
   case 'symbols':
   case 'outline': {
     const { SymbolIndexer } = require('../src/core/symbol_indexer');
@@ -384,8 +408,20 @@ switch (command) {
       break;
     }
     const report = audit(process.cwd(), { sessions: n, since });
-    if (args.includes('--json')) console.log(JSON.stringify(report, null, 2));
-    else console.log(paint(format(report)));
+    const failOn = (args.find(a => a.startsWith('--fail-on=')) || '').slice('--fail-on='.length);
+    let checks = null;
+    try {
+      if (failOn) checks = require('../src/core/audit').checkThresholds(report, failOn);
+    } catch (e) {
+      console.error(`Error: ${e.message}`);
+      process.exit(1);
+    }
+    if (args.includes('--json')) console.log(JSON.stringify(checks ? { ...report, thresholds: checks } : report, null, 2));
+    else {
+      console.log(paint(format(report)));
+      for (const c of checks || []) console.log(paint(`  ${c.ok ? '✓' : '✗'} ${c.name} ${c.value} (limit ${c.max})`));
+    }
+    if (checks && checks.some(c => !c.ok)) process.exitCode = 1;
     break;
   }
 

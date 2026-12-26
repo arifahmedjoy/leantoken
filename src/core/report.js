@@ -50,7 +50,7 @@ function buildReport(cwd = process.cwd(), options = {}) {
   const PKG = require('../../package.json');
   const clean = makeSanitizer(path.resolve(cwd), options.env);
   const result = options.result || doctor(cwd);
-  const stats = safe(() => Telemetry.load(cwd), null);
+  const stats = safe(() => Telemetry.typed(Telemetry.load(cwd)), null);
   const learned = safe(() => loadLearned(cwd), {});
   const guard = learned.guard || null;
 

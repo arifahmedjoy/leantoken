@@ -148,6 +148,13 @@ function doctor(cwd = process.cwd()) {
     else warn.push(`${HOSTS[key].repo}: no directive (run: lean init, or lean init --global)`);
   }
 
+  const overlap = detected.claude ? shaper.detectOverlap(cwd, home) : null;
+  if (overlap) {
+    const size = `about ${overlap.project.tokens} tokens twice per session (estimated)`;
+    if (shaper.loadChoices(cwd).dedupe === 'keep') ok.push(`Directive in both CLAUDE.md files, kept by your choice (${size})`);
+    else warn.push(`The directive is in both ./CLAUDE.md and ~/.claude/CLAUDE.md: Claude Code sends it ${size} (run: lean init --dedupe=project|global|keep)`);
+  }
+
   if (detected.claude) {
     section = 'Claude Code hook';
     const readHooks = (file, event = 'PostToolUse') => {

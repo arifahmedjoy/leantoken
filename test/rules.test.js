@@ -46,7 +46,7 @@ function testMultiHostInit() {
     assert(res.success, res.message);
     for (const host of Object.values(HOSTS)) {
       const text = fs.readFileSync(path.join(dir, host.repo), 'utf8');
-      assert(text.includes('Unified Agent Directive (v0.3.0)'), `${host.repo} has directive`);
+      assert(text.includes('Unified Agent Directive (v0.4.0)'), `${host.repo} has directive`);
     }
     const claude = fs.readFileSync('CLAUDE.md', 'utf8');
     assert(claude.includes('Keep me.') && claude.includes('Keep me too.') && !claude.includes('v0.1.0'), 'legacy block upgraded, user content kept');
@@ -150,7 +150,12 @@ function testTrim() {
     const settings = path.join(home, '.claude', 'settings.json');
     fs.writeFileSync(settings, JSON.stringify({ model: 'x', enabledPlugins: { 'used-one@m': true, 'idle-one@m': true, 'off@m': false } }));
     fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ mcpServers: { 'my-srv': {}, 'idle-srv': {} } }));
-    fs.writeFileSync(path.join(home, '.claude', 'projects', 'p', 's.jsonl'), '{"name":"Skill","input":{"skill":"used-one:thing"}}\n{"name":"mcp__my_srv__tool"}\n');
+    fs.writeFileSync(path.join(home, '.claude', 'projects', 'p', 's.jsonl'), [
+      // Listings name everything that is available: they must not count as use
+      JSON.stringify({ type: 'attachment', attachment: { type: 'skill_listing', content: '- idle-one:thing: x', names: ['idle-one:thing'] } }),
+      JSON.stringify({ type: 'attachment', attachment: { type: 'deferred_tools_delta', addedNames: ['mcp__idle-srv__tool'], addedLines: ['mcp__idle-srv__tool'] } }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'used-one:thing' } }, { type: 'tool_use', name: 'mcp__my-srv__tool', input: {} }] } })
+    ].join('\n'));
     if (process.platform !== 'win32') fs.chmodSync(settings, 0o600);
     const r = trim.detectUnused(home);
     assert.deepStrictEqual(r.unusedPlugins, ['idle-one@m'], 'Only the enabled plugin without a trace is listed');

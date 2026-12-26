@@ -78,7 +78,7 @@ class Telemetry {
   }
 
   static getStats(cwd) {
-    const data = this.load(cwd);
+    const data = this.typed(this.load(cwd));
     const avgLatency = data.totalPrunes > 0 ? (data.totalLatencyMs / data.totalPrunes).toFixed(2) : '0.00';
     const savedPct = data.rawTokens > 0 ? Math.round((data.savedTokens / data.rawTokens) * 100) : 0;
     const routes = Object.entries(data.byRoute)
@@ -95,6 +95,7 @@ class Telemetry {
       `  Tokens saved:            ${data.savedTokens.toLocaleString()} (-${savedPct}%)`,
       `  Pruning time (avg):      ${avgLatency} ms (excludes Node.js start-up per hook call)`,
       ...(routes.length ? ['  By output type:', ...routes] : []),
+      ...(data.untypedPrunes ? [`  Not counted: ${data.untypedPrunes.toLocaleString()} older prune(s) recorded without an output type`] : []),
       ...(data.readGuard.guards ? [
         `  Read guard (whole-file reads answered with the outline): ${data.readGuard.guards.toLocaleString()}`,
         `    file tokens ${data.readGuard.fullTokens.toLocaleString()} → outline tokens ${data.readGuard.outlineTokens.toLocaleString()} (the agent may still read a range afterwards)`
@@ -106,6 +107,21 @@ class Telemetry {
     const statusline = `⚡ LeanToken: ${data.savedTokens.toLocaleString()} tokens saved (-${savedPct}%) in ${data.totalPrunes} prunes`;
 
     return { data, formatted, statusline };
+  }
+
+  /**
+   * Counters from the per-route entries only. Older versions recorded prunes without an output type; those
+   * cannot be traced to anything, so they are reported apart instead of counted as savings.
+   */
+  static typed(data) {
+    const routes = Object.values(data.byRoute);
+    const sum = k => routes.reduce((n, x) => n + (x[k] || 0), 0);
+    const prunes = sum('prunes');
+    if (prunes >= data.totalPrunes) return data;
+    const rawTokens = sum('rawTokens'), savedTokens = sum('savedTokens');
+    // Latency is only known as a total, so it is averaged over every recorded prune
+    const totalLatencyMs = data.totalPrunes ? (data.totalLatencyMs / data.totalPrunes) * prunes : 0;
+    return { ...data, totalPrunes: prunes, rawTokens, savedTokens, prunedTokens: rawTokens - savedTokens, totalLatencyMs, untypedPrunes: data.totalPrunes - prunes };
   }
 
   /**

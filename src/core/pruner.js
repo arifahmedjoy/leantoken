@@ -2,9 +2,11 @@ const fs = require('fs');
 const path = require('path');
 
 // Anchored to the command start (after RUNNER_PREFIX), so `grep pytest src` is not a test run
-const RUNNER_PREFIX = /^(\w+=\S*\s+|npx\s+|bunx\s+|python3?\s+-m\s+|py\s+-m\s+|\.[\/\\])*/;
-const TEST_RUNNER_RE = /^((npm|pnpm|yarn|bun)\s+(run\s+)?test\b|(pytest|vitest|jest|mocha|phpunit|rspec)\b|(go|cargo|dotnet|mix|deno)\s+test\b|gradlew?(\.bat)?\s+\S*test|mvnw?(\.cmd)?\s+(\S+\s+)*test\b|node\s+--test\b)/;
-const BUILD_RE = /^((npm|pnpm|yarn|bun)\s+(install|i|ci|add|update|run\s+build|build)\b|pip3?\s+install\b|uv\s+(sync|pip\s+install)\b|(cargo|go|dotnet|swift)\s+build\b|gradlew?(\.bat)?\s+\S*(build|assemble)|mvnw?(\.cmd)?\s+(\S+\s+)*(package|install|compile)\b|docker\s+(build|compose\s+build)\b|(tsc|make|cmake)\b|(bundle|composer)\s+install\b)/;
+const RUNNER_PREFIX = /^(\w+=\S*\s+|timeout\s+\d+[smh]?\s+|npx\s+|bunx\s+|python3?\s+-m\s+|py\s+-m\s+|\.[\/\\]|vendor[\/\\]bin[\/\\])*/;
+// `git -C <dir>` and `git --no-pager` change where or how git runs, not what it prints
+const GIT_GLOBAL = /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--no-pager)\s+)+/i;
+const TEST_RUNNER_RE = /^((npm|pnpm|yarn|bun)\s+(run\s+)?test\b|(pytest|vitest|jest|mocha|phpunit|rspec)\b|(go|cargo|dotnet|mix|deno)\s+test\b|php\s+artisan\s+test\b|gradlew?(\.bat)?\s+\S*test|mvnw?(\.cmd)?\s+(\S+\s+)*test\b|node\s+--test\b)/;
+const BUILD_RE = /^((npm|pnpm|yarn|bun)\s+(install|i|ci|add|update|run\s+build|run\s+lint|build)\b|pip3?\s+install\b|uv\s+(sync|pip\s+install)\b|(cargo|go|dotnet|swift)\s+build\b|gradlew?(\.bat)?\s+\S*(build|assemble)|mvnw?(\.cmd)?\s+(\S+\s+)*(package|install|compile)\b|docker\s+(build|compose\s+build)\b|(tsc|make|cmake)\b|(bundle|composer)\s+install\b)/;
 const MAX_LOGS = 20; // bounded disk use: oldest raw logs are deleted
 
 /**
@@ -152,7 +154,7 @@ class CommandPruner {
   }
 
   route(command, rawOutput = '') {
-    const lowerCmd = (command || '').toLowerCase().trim();
+    const lowerCmd = (command || '').toLowerCase().trim().replace(/^timeout\s+\d+[smh]?\s+/, '').replace(GIT_GLOBAL, 'git ');
     if (lowerCmd.startsWith('git status') || lowerCmd === 'git st') return 'git-status';
     if (lowerCmd.startsWith('git diff')) return 'git-diff';
     if (lowerCmd.startsWith('git log')) return 'git-log';
@@ -231,7 +233,7 @@ class CommandPruner {
         continue;
       }
 
-      // Compress context lines (keep only changed + 1 line context)
+      // Everything else is kept as is
       result.push(line);
     }
 
@@ -297,17 +299,12 @@ class CommandPruner {
     return result.join('\n');
   }
 
+  /** Lossless: whitespace is removed, every item and value is kept. */
   pruneJson(output) {
+    // Numbers JSON.parse cannot hold exactly (16+ digits, or an exponent) stay as written
+    if (/[:[,]\s*-?(?:[\d.]{16,}|[\d.]+[eE])/.test(output)) return output;
     try {
-      const parsed = JSON.parse(output);
-      // If array > 5 items, sample first 3 and fold rest
-      if (Array.isArray(parsed)) {
-        if (parsed.length > 5) {
-          const sample = parsed.slice(0, 3);
-          return JSON.stringify(sample, null, 2) + `\n// ... and ${parsed.length - 3} more items folded (see raw log)`;
-        }
-      }
-      return JSON.stringify(parsed, null, 2);
+      return JSON.stringify(JSON.parse(output));
     } catch {
       return output;
     }
