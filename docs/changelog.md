@@ -8,6 +8,25 @@ description: What changed in each LeanToken release.
 Every release of [@arifahmedjoy/leantoken](https://www.npmjs.com/package/@arifahmedjoy/leantoken), newest first.
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Check yours with `lean --version`.
 
+## [0.7.0] - 2026-12-27
+
+### Added
+- `lean audit` breaks down what fills the starting context: tokens per MCP server (tool names and instructions, connectors and plugins included), the agent type listing and the skill listing, and which of them were never called in the 200 newest sessions. Sizes are estimated from the listings Claude Code records in its session files.
+- `lean audit` reports subagent usage (kept apart from the main totals, also in `--all`), cost per task (one per typed prompt), and history rewritten after more than an hour idle.
+- `lean audit --fail-on=name=max,...` exits 1 when `start-context`, `avg-context`, `whole-reads`, `rewrite-share` or `unused-listing` is above its limit.
+- `lean read <file[:name|:from-to]>...`: several outlines, or just the named symbols or line ranges, in one call. `lean audit` counts its use.
+- `lean doctor` warns when the directive is in both `./CLAUDE.md` and `~/.claude/CLAUDE.md`. `lean init --dedupe=keep` (or Enter at the prompt) is now remembered for the project.
+- The hook also covers `git -C <dir>`, `git --no-pager`, `timeout <n>`, `php artisan test` and `vendor/bin/phpunit`; `npm run lint` is routed like a build. Run `lean init` (or `lean init --global`) to update the hook's filters.
+
+### Changed
+- Directive v0.4.0 tells agents to use `lean read` instead of chaining `cat`/`sed`. Run `lean init` to upgrade instruction files.
+- `lean trim` also lists the MCP servers of every source (claude.ai connectors and plugins included) and the agent types that the newest session loaded and never called, with estimated token sizes.
+- `lean prune` minifies JSON output without loss. It no longer keeps only the first 3 items of an array.
+
+### Fixed
+- `lean trim` counted the listings of available tools and skills as use, so unused plugins were reported as used, and it never matched MCP server names containing a hyphen.
+- `lean stats` and `lean doctor --report` no longer count prunes recorded without an output type by older versions; `stats` reports how many were left out.
+
 ## [0.6.1] - 2026-12-23
 
 ### Fixed
@@ -225,6 +244,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Chec
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
+[0.7.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...v0.6.0
 [0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7

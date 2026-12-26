@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Added
 - `lean audit` breaks down what fills the starting context: tokens per MCP server (tool names and instructions, connectors and plugins included), the agent type listing and the skill listing, and which of them were never called in the 200 newest sessions. Sizes are estimated from the listings Claude Code records in its session files.
 - `lean audit` reports subagent usage (kept apart from the main totals, also in `--all`), cost per task (one per typed prompt), and history rewritten after more than an hour idle.
@@ -241,7 +243,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lean stats` and `lean statusline`: local token-savings telemetry.
 - Opt-in Bash and PowerShell shell hooks.
 
-[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/arifahmedjoy/leantoken/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/arifahmedjoy/leantoken/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.7...v0.6.0
 [0.5.7]: https://github.com/arifahmedjoy/leantoken/compare/v0.5.6...v0.5.7
